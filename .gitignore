@@ -1,0 +1,19 @@
+# Dépendances
+node_modules/
+
+# Secrets et données locales — ne jamais versionner
+termux/data/
+*.session
+auth_info*/
+state.json
+journal*
+*.log
+config.local.json
+.env
+.env.*
+
+# Apps Script (clasp)
+.clasprc.json
+
+# Système
+.DS_Store
