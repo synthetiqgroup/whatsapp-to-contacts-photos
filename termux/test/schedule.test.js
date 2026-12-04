@@ -1,7 +1,7 @@
 // Tests of the schedule status (src/schedule-status.js). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeSchedule, formatPeriod, parsePendingPeriod } from '../src/schedule-status.js';
+import { describeSchedule, formatPeriod, MAX_INTERVAL_MS, parseInterval, parsePendingPeriod } from '../src/schedule-status.js';
 
 // Real output of `termux-job-scheduler --pending` on the phone (2026-12-04).
 const PENDING = 'Pending Job 4217: /data/data/com.termux/files/home/whatsapp-to-contacts-photos/termux/bin/scheduled-run.sh ' +
@@ -43,4 +43,15 @@ test('schedule status: no job, no scheduled run yet, unreadable history', () => 
   assert.match(describeSchedule({ periodMs: null, entries: [] })[0], /No scheduled job/);
   assert.match(describeSchedule({ periodMs: 15 * MIN, entries: [run(Date.now(), 'manual')] }).at(-1), /No scheduled run yet/);
   assert.match(describeSchedule({ periodMs: 15 * MIN, entries: null }).at(-1), /History unreadable/);
+});
+
+test('interval: from 15 minutes (Android) to 10 days (WhatsApp), with an explanation otherwise', () => {
+  assert.equal(parseInterval('3d'), 3 * 86_400_000);
+  assert.equal(parseInterval(' 12h '), 12 * 3_600_000);
+  assert.equal(parseInterval('15m'), 15 * MIN);
+  assert.equal(parseInterval('10d'), MAX_INTERVAL_MS);
+  assert.throws(() => parseInterval('14m'), /15 minutes/);
+  assert.throws(() => parseInterval('11d'), /10 days at most.*WhatsApp/);
+  assert.throws(() => parseInterval('241h'), /10 days at most/);
+  for (const bad of ['', '3', 'd', '3 days', '1.5d', null]) assert.throws(() => parseInterval(bad), /format/);
 });

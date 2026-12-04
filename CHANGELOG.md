@@ -3,6 +3,16 @@
 Releases are `vX.Y.Z` tags; the phone runs the latest one (`sh termux/setup.sh update`).
 A release that changes `apps-script/` also needs `npm run deploy` (see docs/OPERATIONS.md, "Update").
 
+## v1.3.0 — 2026-12-05
+
+- Interval chosen by the user: `setup.sh` asks (Enter = 3 days), `npm run schedule -- <interval>` changes it,
+  from 15 minutes to 10 days (WhatsApp unlinks a device unused for ~30 days).
+- The alert e-mail follows the interval: no successful run for 2 intervals + 1 day (7 days with 3 days).
+  `HEARTBEAT_MAX_AGE_DAYS` still forces a fixed delay.
+- Write journal in Apps Script: a photo write cut short between the photo and its marker is completed at the next
+  call (or by the rollback), instead of leaving a photo taken for the owner's.
+- Needs `npm run deploy` (no new permission) and `sh termux/setup.sh update` on the phone.
+
 ## v1.2.0 — 2026-12-04
 
 - Renumbered countries: a contact saved with a current number that has no WhatsApp account is looked up under its

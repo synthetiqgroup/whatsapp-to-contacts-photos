@@ -54,8 +54,19 @@ beforeEach(() => {
     People: fakePeople(),
     Utilities: { sleep() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => !lockBusy, releaseLock() {} }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null }) },
-    console: { log: (f, ...a) => logs.push(fmt(f, a)), error: (f, ...a) => errors.push(fmt(f, a)) },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => props[k] ?? null,
+        getProperties: () => ({ ...props }),
+        setProperty: (k, v) => { props[k] = String(v); },
+        deleteProperty: (k) => { delete props[k]; },
+      }),
+    },
+    console: {
+      log: (f, ...a) => logs.push(fmt(f, a)),
+      warn: (f, ...a) => logs.push(fmt(f, a)),
+      error: (f, ...a) => errors.push(fmt(f, a)),
+    },
   });
   vm.runInContext(code, ctx);
 });
@@ -197,6 +208,79 @@ test('setPhoto: original error kept even if the cleanup fails too', () => {
   ctx.People.People.deleteContactPhoto = () => { throw new Error('cleanup failed'); };
   assert.throws(() => ctx.setPhoto_('people/c1', JPEG, 'w1', NUM), /denied/);
   assert.match(errors[0], /Could not remove the unmarked photo of people\/c1: cleanup failed/);
+});
+
+const pendingKeys = () => Object.keys(props).filter((k) => k.startsWith('PENDING_PHOTO_'));
+
+test('journal: a successful or cleaned-up write leaves no note', () => {
+  contact(1, {});
+  contact(2, {});
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
+  ctx.People.People.updateContact = () => { throw new Error('denied'); };
+  assert.throws(() => ctx.setPhoto_('people/c2', JPEG, 'w2', NUM), /denied/);
+  assert.deepEqual(pendingKeys(), []);
+});
+
+/** Simulates an execution killed between the photo and the marker: no catch block runs. */
+function killedAfterPhoto(rn, waPhotoId) {
+  const kill = new Error('execution killed');
+  ctx.People.People.updateContact = () => { throw kill; };
+  ctx.People.People.deleteContactPhoto = () => { throw kill; };
+  assert.throws(() => ctx.setPhoto_(rn, JPEG, waPhotoId, NUM));
+  ctx.People = fakePeople(); // the next execution
+}
+
+test('journal: a write cut short between photo and marker is completed at the next call', () => {
+  contact(1, { phoneNumbers: [{ value: NUM }] });
+  killedAfterPhoto('people/c1', 'w1');
+  assert.equal(ctx.photoStatus_(db['people/c1']).state, 'mine', 'without the journal it would look like mine');
+  assert.deepEqual(pendingKeys(), ['PENDING_PHOTO_people/c1']);
+
+  const { contacts } = ctx.handle_('list', {});
+  const c1 = contacts.find((c) => c.resourceName === 'people/c1');
+  assert.deepEqual(clone(c1.photo), { state: 'script', waPhotoId: 'w1', sourceNumber: NUM });
+  assert.deepEqual(pendingKeys(), []);
+  assert.ok(logs.some((l) => /people\/c1 completed: marker written/.test(l)));
+});
+
+test('journal: an update cut short (old script photo replaced, marker still old) is completed too', () => {
+  contact(1, {});
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
+  killedAfterPhoto('people/c1', 'w2');
+  ctx.recoverPendingPhotos_();
+  assert.equal(ctx.photoStatus_(db['people/c1']).waPhotoId, 'w2');
+});
+
+test('journal: nothing half done → note dropped, contact untouched', () => {
+  contact(1, {}); // the photo upload itself never happened
+  props['PENDING_PHOTO_people/c1'] = JSON.stringify({ w: 'w1', n: NUM, t: new Date().toISOString() });
+  const etag = db['people/c1'].etag;
+  assert.deepEqual(clone(ctx.recoverPendingPhotos_()), { completed: 0, dropped: 1, failed: 0 });
+  assert.equal(db['people/c1'].etag, etag);
+  assert.deepEqual(pendingKeys(), []);
+});
+
+test('journal: a note older than 24 h is dropped and the photo left as the owner\'s', () => {
+  contact(1, { photos: assigned('x') });
+  props['PENDING_PHOTO_people/c1'] = JSON.stringify({ w: 'w1', n: NUM, t: new Date(Date.now() - 25 * 3600e3).toISOString() });
+  ctx.recoverPendingPhotos_();
+  assert.equal(ctx.photoStatus_(db['people/c1']).state, 'mine');
+  assert.deepEqual(pendingKeys(), []);
+});
+
+test('journal: an unreadable contact keeps its note for the next call', () => {
+  props['PENDING_PHOTO_people/c9'] = JSON.stringify({ w: 'w1', n: NUM, t: new Date().toISOString() });
+  ctx.People.People.get = () => { throw new Error('Requested entity was not found'); };
+  assert.equal(ctx.recoverPendingPhotos_().failed, 1);
+  assert.deepEqual(pendingKeys(), ['PENDING_PHOTO_people/c9']);
+});
+
+test('journal: the rollback completes a write cut short, then removes the photo', () => {
+  contact(1, {});
+  killedAfterPhoto('people/c1', 'w1');
+  const counts = ctx.removeScriptPhotos();
+  assert.equal(counts.removed, 1);
+  assert.equal(ctx.photoStatus_(db['people/c1']).state, 'none');
 });
 
 test('marker: retries once with a fresh contact on an etag conflict', () => {

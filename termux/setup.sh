@@ -131,12 +131,18 @@ main() {
   npm run --silent sync -- --dry-run
 
   step "Scheduling"
-  echo "Run every 3 days from now on? [Y/n]"
-  read -r answer
-  case "$answer" in
-    n|N|no|non) echo "Not scheduled. Later: npm run schedule -- 3d" ;;
-    *) npm run --silent schedule -- 3d && npm run --silent schedule -- status ;;
-  esac
+  while :; do
+    echo "Run every how long? From 15m to 10d, e.g. 3d, 7d, 12h. Enter = 3d, 'no' = do not schedule:"
+    read -r interval
+    case "$interval" in
+      no|n|N|non) echo "Not scheduled. Later: npm run schedule -- 3d"; break ;;
+      '') interval=3d ;;
+    esac
+    if npm run --silent schedule -- "$interval"; then
+      npm run --silent schedule -- status
+      break
+    fi
+  done
 
   echo
   echo "Done. Android often starts the first scheduled run right away: if the status above says RUNNING, it is"

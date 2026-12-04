@@ -77,3 +77,26 @@ test('heartbeat: never reported → counted from installation; configurable age'
   ctx.removeHeartbeatTrigger();
   assert.deepEqual(triggers, []);
 });
+
+test('heartbeat: the delay follows the interval reported by the phone (2 intervals + 1 day)', () => {
+  const { ctx, mails, props } = sandbox();
+  ctx.reportRun_({ ok: true, intervalMs: 7 * DAY }, T0);
+  assert.equal(props.get('RUN_INTERVAL_MS'), String(7 * DAY));
+  assert.equal(ctx.checkHeartbeat(T0 + 14 * DAY).alert, false, '7-day interval: 15 days');
+  assert.equal(ctx.checkHeartbeat(T0 + 16 * DAY).alert, true);
+  assert.match(mails[0].body, /Alert delay: 15 days \(2 run intervals \+ 1 day\)/);
+});
+
+test('heartbeat: an interval out of range is ignored; HEARTBEAT_MAX_AGE_DAYS wins over the computed delay', () => {
+  const { ctx, props } = sandbox();
+  ctx.reportRun_({ ok: true, intervalMs: 30 * DAY }, T0);
+  ctx.reportRun_({ ok: true, intervalMs: 60 * 1000 }, T0);
+  assert.equal(props.has('RUN_INTERVAL_MS'), false);
+  assert.equal(ctx.checkHeartbeat(T0 + 8 * DAY).alert, true, 'default 3-day interval: 7 days');
+
+  const s2 = sandbox();
+  s2.ctx.reportRun_({ ok: true, intervalMs: 10 * DAY }, T0);
+  s2.props.set('HEARTBEAT_MAX_AGE_DAYS', '4');
+  assert.equal(s2.ctx.checkHeartbeat(T0 + 5 * DAY).alert, true);
+  assert.match(s2.mails[0].body, /4 days \(HEARTBEAT_MAX_AGE_DAYS\)/);
+});

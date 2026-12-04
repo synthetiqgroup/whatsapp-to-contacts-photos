@@ -98,6 +98,20 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 | The script's | Id or number changed | Update |
 | The script's, replaced by mine | Any | It is mine → nothing |
 
+## Interrupted writes (journal)
+
+- A photo is set in two People API writes: the photo, then the marker. An execution stopped in between (Apps Script
+  time limit while retrying on quota errors, outage) would leave a photo without a marker, taken for the owner's:
+  never updated again, never removed by the rollback.
+- `setPhoto_` notes its intent in script properties (`PENDING_PHOTO_<contact>`: WhatsApp photo id, number, time)
+  before the first write, and removes the note once the marker is written, or once a failed write is cleaned up.
+- At the start of every `list` / `setPhoto(s)` call and of the rollback, under the same lock,
+  `recoverPendingPhotos_` handles the notes left behind: assigned photo without our marker → the marker is written
+  (the photo is the one being written); nothing half done → note dropped; contact unreadable → note kept.
+- A note older than 24 h is dropped without touching the contact: the owner may have set a photo since.
+- No extra People API write in the normal case: script properties are not counted in the People quota.
+- Rejected: a "pending" marker written in the contact first (one more People write per photo: ~50 % more quota).
+
 ## Rollback
 
 - Apps Script function `removeScriptPhotos`, run **by hand from the editor** (Run button):
@@ -113,10 +127,13 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 
 ## Scheduling
 
-- `termux-job-scheduler` starts a run **every 3 days** (fixed interval, persisted across reboots,
-  only with a network). No catch-up logic: a missed run waits for the next one.
+- `termux-job-scheduler` starts a run at a **fixed interval**, persisted across reboots, only with a network.
+  No catch-up logic: a missed run waits for the next one (`npm run sync` runs one at once).
+- Interval chosen by the user (`setup.sh` asks, `npm run schedule -- <interval>` changes it), **3 days by default**,
+  from **15 minutes** (Android minimum) to **10 days**. Why 10 days: WhatsApp unlinks a device unused for ~30 days,
+  and the alert e-mail comes after 2 intervals + 1 day (21 days with 10 days), so it must come before the session is
+  lost. Kept in `config.json` (`scheduleIntervalMs`) and sent with every run report.
 - Short pause between WhatsApp requests (0.5 s) and between two batches of Google writes (2 s).
-- Android enforces a 15 min minimum period (`termux-job-scheduler`, JobScheduler): used only for testing.
 - Flow of a run (`termux/src/sync.js`): `list` → numbers of the contacts without a photo of mine → `onWhatsApp` in
   batches of 50 → profile photo number by number, in each contact's order, stopping at the first one that has a photo
   (a single request per number) → **WhatsApp closed** → download and `setPhotos` in batches of 5 photos
@@ -135,7 +152,7 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 - Connection open **only during the run**, then socket closed **without logging out of the account**
   → the "last active" time shown by WhatsApp = time of the last run.
 - Session files **encrypted at rest** with a key derived from the Android hardware keystore.
-- WhatsApp removes a linked device unused for ~30 days: a run every 3 days is enough to keep it.
+- WhatsApp removes a linked device unused for ~30 days: any interval allowed (10 days at most) keeps it.
 
 ## Run history
 
@@ -157,11 +174,14 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 - A run that stops silently (phone off or lost, job cancelled by a force stop, Termux removed, WhatsApp session
   revoked) would otherwise go unnoticed: notifications only show runs that happen.
 - Every real run (not `--dry-run`) ends with a best-effort `reportRun` call to the web app: `ok` (the run went to the
-  end, even with a few failed photos), counts, error. Stored in script properties (`LAST_RUN`, `LAST_OK_AT`).
+  end, even with a few failed photos), counts, error, and the scheduling interval. Stored in script properties
+  (`LAST_RUN`, `LAST_OK_AT`, `RUN_INTERVAL_MS`).
 - `apps-script/Heartbeat.gs`: a daily time-driven trigger (`checkHeartbeat`) e-mails the account owner
-  (`MailApp`, to the account itself) when the last successful run is older than 7 days
-  (`HEARTBEAT_MAX_AGE_DAYS`), then every 3 days while it lasts. 7 days = two missed runs, well before WhatsApp
-  unlinks an unused device (~30 days). Before any report, the delay counts from the trigger installation.
+  (`MailApp`, to the account itself) when the last successful run is older than **2 intervals + 1 day**
+  (two missed runs and a margin: 7 days for the default 3-day interval, 21 days for 10 days), then every 3 days
+  while it lasts. Derived from the interval the phone reports, so changing the interval on the phone is enough.
+  `HEARTBEAT_MAX_AGE_DAYS`, when set, replaces the computed delay. Interval unknown (older phone version): 3 days.
+  Before any report, the delay counts from the trigger installation.
 - Extra permissions: `script.send_mail`, `script.scriptapp` (triggers), `userinfo.email` (owner address).
 - Rejected: a bulk-write guard (stop if a run would change many photos at once): the stakes (contact photos, with
   a rollback) do not justify it.

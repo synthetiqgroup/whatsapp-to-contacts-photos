@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { useEncryptedAuthState } from '../src/auth-state.js';
-import { webAppUrl } from '../src/config.js';
+import { readConfig, webAppUrl } from '../src/config.js';
 import { deriveSessionKey } from '../src/crypto.js';
 import { callWebApp } from '../src/google.js';
 import { formatEntry, markInterrupted, saveEntry } from '../src/history.js';
@@ -101,10 +101,12 @@ try {
 // Dead man's switch (apps-script/Heartbeat.gs): Google e-mails the owner after days without a
 // completed run. "ok" means the run went to the end; a few failed photos are reported, not alarmed.
 if (url && !opts['dry-run']) {
+  const { scheduleIntervalMs } = await readConfig().catch(() => ({}));
   await callWebApp(url, 'reportRun', {
     ok: !entry.error,
     ...entry.counts,
     error: entry.error,
+    intervalMs: scheduleIntervalMs, // the alert waits 2 intervals + 1 day
   }, { timeoutMs: 30_000 }).catch((err) => log(`Could not report the run to Google: ${err.message}`));
 }
 

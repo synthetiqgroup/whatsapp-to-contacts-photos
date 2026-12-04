@@ -64,7 +64,7 @@ then **Save script properties**. No redeploy needed after a change.
 |---|---|---|
 | `SIGNING_PUBLIC_KEY` | yes | The line printed on the phone by `termux/setup.sh` or `npm run public-key`, copied whole, braces and quotes included: `{"x":"<64 hex characters>","y":"<64 hex characters>"}`. Not a secret. Replace it if the phone's `wcp-sign` key is recreated. |
 | `DEFAULT_COUNTRY_CODE` | if not in France | Country calling code, digits only (`44`, `1`, `49`…), used for numbers saved without one (`07…`). Default `33` (France). Numbers saved as `+…` are not affected. |
-| `HEARTBEAT_MAX_AGE_DAYS` | no | Days without a successful run before the alert e-mail. Default `7`. |
+| `HEARTBEAT_MAX_AGE_DAYS` | no | Days without a successful run before the alert e-mail. Leave it unset: the delay then follows the phone's interval (2 intervals + 1 day, 7 days with 3 days). |
 
 The project's time zone (`timeZone` in `appsscript.json`, `Europe/Paris`) sets the hour of the daily check
 and the dates in the Apps Script log; change it before pushing if needed.
@@ -154,19 +154,20 @@ curl -sL https://script.google.com/macros/s/DEPLOYMENT_ID/exec
 ### Alert e-mail when runs stop (dead man's switch)
 
 Every real run of the phone reports its result to the web app (`reportRun`). A daily check e-mails the
-account owner when no run has gone to the end for 7 days (phone off or lost, job cancelled, WhatsApp
-session revoked...), then every 3 days while it lasts. In the editor, file `Heartbeat.gs`, run once
+account owner when no run has gone to the end for 2 intervals + 1 day (7 days with the default 3-day interval;
+phone off or lost, job cancelled, WhatsApp session revoked...), then every 3 days while it lasts. It follows the
+interval chosen on the phone: nothing to change here when you change it. In the editor, file `Heartbeat.gs`, run once
 (see [Run a function from the editor](#run-a-function-from-the-editor)):
 
 1. `installHeartbeatTrigger` — creates the daily trigger. Google asks for the extra permissions (send e-mail as you,
    manage triggers, see your e-mail address): grant them. Expected log:
-   `Daily heartbeat check installed (around 9:00). Alert after 7 days without a successful run.`
+   `Daily heartbeat check installed (around 9:00). Alert after 7 days (2 run intervals + 1 day) without a successful run.`
 2. `testHeartbeatMail` — sends the e-mail "whatsapp-to-contacts-photos: test e-mail" to the account's Gmail.
    Expected log: `Triggers: checkHeartbeat`.
 
 The trigger also shows in the editor under **Triggers** (clock icon, left column).
 
-The delay can be changed with the script property `HEARTBEAT_MAX_AGE_DAYS` (default `7`).
+A fixed delay can be forced with the script property `HEARTBEAT_MAX_AGE_DAYS` (unset by default).
 `removeHeartbeatTrigger` stops the checks.
 
 ### Rollback
@@ -190,7 +191,7 @@ pkg install -y git && git clone https://github.com/synthetiqgroup/whatsapp-to-co
 `termux/setup.sh` moves to the latest release (`vX.Y.Z` tag), upgrades the packages, installs and holds Node,
 checks Termux:API, creates the keystore keys, installs the dependencies and runs the tests, prints the public key
 for `SIGNING_PUBLIC_KEY` and asks for the web app URL, checks the web app, pairs WhatsApp (asks for your number),
-makes a dry run and offers to schedule a run every 3 days. It stops at the first problem with what to do; run it
+makes a dry run and asks how often to run (Enter = every 3 days; from 15m to 10d). It stops at the first problem with what to do; run it
 again once fixed: the steps already done are skipped.
 
 When it prints the public key, a line like `{"x":"<64 hex characters>","y":"<64 hex characters>"}`, copy it whole (braces and quotes
@@ -480,14 +481,16 @@ npm run history
 
 ### 2.8 Scheduling
 
-Periodic run with `termux-job-scheduler` (survives reboots, only with a network). Android enforces
-**15 min minimum**. Setting another interval reschedules the same job.
+Periodic run with `termux-job-scheduler` (survives reboots, only with a network). Interval: **3 days** suggested,
+from **15 minutes** (Android minimum) to **10 days** (WhatsApp unlinks a device unused for ~30 days, and the alert
+e-mail must come before: [DESIGN](DESIGN.md#scheduling)). Setting another interval reschedules the same job; the alert
+e-mail adapts by itself at the next run.
 
 ```bash
 npm run schedule -- 3d
 ```
 
-Other forms: `15m`, `12h`; `npm run schedule -- off` (stop).
+Other forms: `7d`, `12h`, `15m`; `npm run schedule -- off` (stop).
 
 Android often starts a new periodic job **right away**: `status` then shows the last run as `RUNNING`. That run is
 a real one; wait for it (`tail -f ~/.local/share/whatsapp-to-contacts-photos/run.log`, notification at the end)

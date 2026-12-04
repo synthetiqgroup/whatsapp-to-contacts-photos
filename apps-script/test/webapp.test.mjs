@@ -38,7 +38,10 @@ function sandbox(pub) {
       base64Decode: (s) => signedBytes(Buffer.from(s, 'base64')),
     },
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: (k) => (k === 'SIGNING_PUBLIC_KEY' && pub ? JSON.stringify(pub) : null) }),
+      getScriptProperties: () => ({
+        getProperty: (k) => (k === 'SIGNING_PUBLIC_KEY' && pub ? JSON.stringify(pub) : null),
+        getProperties: () => ({}),
+      }),
     },
     CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },

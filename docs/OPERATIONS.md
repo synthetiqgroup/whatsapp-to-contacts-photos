@@ -6,7 +6,8 @@ What to check, and what to do when something goes wrong. Commands are typed in T
 
 ## Routine
 
-Nothing to do: a run every 3 days, a notification after each one, an e-mail if runs stop.
+Nothing to do: a run at the chosen interval (3 days by default), a notification after each one, an e-mail if runs
+stop.
 Now and then, or after a notification with `ERROR` or `WARNING`:
 
 ```bash
@@ -27,7 +28,8 @@ see [Phone lost or session suspected stolen](#phone-lost-or-session-suspected-st
 
 ## Alert e-mail "no successful run for N days"
 
-Sent by `checkHeartbeat` (apps-script/Heartbeat.gs) when no run has gone to the end for 7 days.
+Sent by `checkHeartbeat` (apps-script/Heartbeat.gs) when no run has gone to the end for 2 intervals + 1 day
+(7 days with the default 3-day interval; the e-mail gives the delay).
 
 1. `npm run schedule -- status`. "No scheduled job": a force stop of Termux or Termux:API, or a reinstall, cancelled
    it → `npm run schedule -- 3d`.
@@ -60,6 +62,21 @@ Check, in this order:
   (INSTALL, "Script properties"), or save the number with its `+`.
 
 `npm run sync -- --dry-run` shows the counts; `diagnose` in the Apps Script editor shows the numbers it ignores.
+
+## A run is cut short (reboot, empty battery, network lost, Ctrl+C)
+
+Nothing to repair: the next run picks up.
+
+- Nothing is written in Google during the WhatsApp part: WhatsApp is closed before the first photo write.
+- The WhatsApp session is saved at each key change, atomically: a cut cannot corrupt it.
+- Every photo already set stays, with its marker: the next run counts it `unchanged` and sets the others.
+- A batch already sent to Google is finished there, even if the phone dies: Apps Script does not depend on it.
+- A photo write cut short between the photo and its marker is completed by the next web app call or the rollback
+  (journal, [DESIGN](DESIGN.md#interrupted-writes-journal)).
+- The lock left behind is ignored (dead process or earlier boot); the history shows the run as `INTERRUPTED`.
+- Network lost: the run stops with an error (`ERROR` in the notification and the history); during the Google part,
+  after 3 failed batches in a row.
+- No catch-up: the next scheduled run comes one interval later. `npm run sync` runs one at once.
 
 ## A run fails
 
@@ -109,7 +126,7 @@ From another device:
    with the new phone's key). Every request signed by the old key is now refused.
 3. Optional, if the web app URL also leaked: deploy a **new** web app (new URL) and archive the old deployment
    (**Deploy** → **Manage deployments**). Not needed for the key alone: the URL is useless without a signature.
-4. The heartbeat e-mail will start after 7 days; `removeHeartbeatTrigger` if the setup will not be replaced soon.
+4. The heartbeat e-mail will start after 2 intervals + 1 day; `removeHeartbeatTrigger` if the setup will not be replaced soon.
 
 New phone: [INSTALL § 2.0](INSTALL.md#20-quick-install-one-script). The keys, session and history of the old phone
 cannot be moved (hardware keystore): new keys, new pairing, empty history. The photos already in Google Contacts

@@ -4,7 +4,8 @@
  *
  * People API logic:
  *   - listContacts_()       contacts with their numbers and photo state
- *   - setPhoto_()           sets a WhatsApp photo and writes the clientData marker
+ *   - setPhoto_()           sets a WhatsApp photo and writes the clientData marker (journaled)
+ *   - recoverPendingPhotos_() finishes photo writes cut short (journal in script properties)
  *   - setPhotos_()          several setPhoto_ in one request
  *   - removeScriptPhotos()  rollback, run by hand from the editor
  *
@@ -28,6 +29,10 @@ const MAX_PHOTO_BASE64_LENGTH = 5 * 1024 * 1024;
 const MAX_BATCH_ITEMS = 10;
 const ROLLBACK_TIME_BUDGET_MS = 4 * 60 * 1000; // Apps Script stops executions after 6 minutes
 const ROLLBACK_LOCK_WAIT_MS = 60 * 1000;
+// Write journal: setPhoto_ notes its intent in script properties before writing, and removes it once
+// the marker is written. A note left behind means the execution was cut short in between.
+const PENDING_PREFIX = 'PENDING_PHOTO_';
+const PENDING_MAX_AGE_MS = 24 * 3600 * 1000; // older notes are dropped: the photo is then treated as the owner's
 
 /* ------------------------------------------------------------------ */
 /* API actions (called by the web app, see WebApp.gs)                  */
@@ -38,10 +43,13 @@ function handle_(action, params) {
     case 'ping':
       return { pong: true, time: new Date().toISOString() };
     case 'list':
+      recoverPendingPhotos_();
       return { contacts: listContacts_() };
     case 'setPhoto':
+      recoverPendingPhotos_();
       return { url: setPhoto_(params.resourceName, params.jpegBase64, params.waPhotoId, params.sourceNumber) };
     case 'setPhotos':
+      recoverPendingPhotos_();
       return { results: setPhotos_(params.items) };
     case 'reportRun':
       return reportRun_(params); // Heartbeat.gs
@@ -78,6 +86,12 @@ function setPhoto_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
     throw new Error('Photo assigned by me, not touching it: ' + resourceName);
   }
 
+  // Noted before the first write: if the execution stops between the photo and the marker (time limit
+  // during retries, outage), recoverPendingPhotos_() writes the marker at the next call.
+  // On an error the note is kept unless the state is known to be clean: recovery checks the contact.
+  const intent = { w: String(waPhotoId), n: sourceNumber, t: new Date().toISOString() };
+  journalStart_(resourceName, intent);
+
   const person = withRetry_(function () {
     return People.People.updateContactPhoto(
       { photoBytes: jpegBase64, personFields: PERSON_FIELDS }, resourceName);
@@ -87,22 +101,19 @@ function setPhoto_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
   if (!photo) throw new Error('No photo after update: ' + resourceName);
 
   try {
-    writeMarker_(person, {
-      u: photo.url,
-      w: String(waPhotoId),
-      n: sourceNumber,
-      t: new Date().toISOString(),
-    });
+    writeMarker_(person, { u: photo.url, w: intent.w, n: intent.n, t: intent.t });
   } catch (err) {
     // Without a marker the photo would look like mine and never be updated again:
     // remove it, the next run will set it again.
     try {
       withRetry_(function () { return People.People.deleteContactPhoto(resourceName, {}); });
+      journalEnd_(resourceName);
     } catch (cleanupErr) {
       console.error('Could not remove the unmarked photo of %s: %s', resourceName, errorMessage_(cleanupErr));
     }
     throw err;
   }
+  journalEnd_(resourceName);
   return photo.url;
 }
 
@@ -162,6 +173,7 @@ function removeScriptPhotos() {
 function removeScriptPhotosLocked_() {
   const deadline = Date.now() + ROLLBACK_TIME_BUDGET_MS;
   const counts = { removed: 0, cleared: 0, failed: 0, remaining: 0 };
+  recoverPendingPhotos_(); // a photo left without its marker gets it, so it is removed below
 
   forEachConnection_(function (listed) {
     if (!readMarker_(listed)) return;
@@ -187,6 +199,61 @@ function removeScriptPhotosLocked_() {
   console.log('Photos removed: %s · markers cleared: %s · failed: %s · remaining: %s',
     counts.removed, counts.cleared, counts.failed, counts.remaining);
   if (counts.remaining > 0 || counts.failed > 0) console.log('Not finished: run removeScriptPhotos again.');
+  return counts;
+}
+
+/* ------------------------------------------------------------------ */
+/* Write journal                                                       */
+/* ------------------------------------------------------------------ */
+
+function journalStart_(resourceName, intent) {
+  PropertiesService.getScriptProperties().setProperty(PENDING_PREFIX + resourceName, JSON.stringify(intent));
+}
+
+function journalEnd_(resourceName) {
+  PropertiesService.getScriptProperties().deleteProperty(PENDING_PREFIX + resourceName);
+}
+
+/**
+ * Finishes the photo writes cut short. For each note left by setPhoto_:
+ *   - the contact has an assigned photo without our marker → it is the photo being written: marker written;
+ *   - no assigned photo, or our marker already there → nothing was left half done: note dropped;
+ *   - note older than 24 h → dropped without touching the contact (the owner may have set a photo since).
+ * A contact that cannot be read keeps its note for the next call. Runs under the web app or rollback lock.
+ */
+function recoverPendingPhotos_(now) {
+  now = typeof now === 'number' ? now : Date.now();
+  const props = PropertiesService.getScriptProperties();
+  const all = props.getProperties();
+  const counts = { completed: 0, dropped: 0, failed: 0 };
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf(PENDING_PREFIX) !== 0) return;
+    const resourceName = key.slice(PENDING_PREFIX.length);
+    let intent;
+    try { intent = JSON.parse(all[key]); } catch (err) { intent = null; }
+    const age = intent ? now - Date.parse(intent.t) : NaN;
+    if (!intent || !(age >= 0 && age <= PENDING_MAX_AGE_MS)) {
+      console.warn('Unfinished photo write of %s too old or unreadable: left as is', resourceName);
+      props.deleteProperty(key);
+      counts.dropped++;
+      return;
+    }
+    try {
+      const person = getPerson_(resourceName);
+      const photo = contactPhoto_(person);
+      if (photo && photoStatus_(person).state !== 'script') {
+        writeMarker_(person, { u: photo.url, w: intent.w, n: intent.n, t: intent.t });
+        console.log('Unfinished photo write of %s completed: marker written', resourceName);
+        counts.completed++;
+      } else {
+        counts.dropped++;
+      }
+      props.deleteProperty(key);
+    } catch (err) {
+      counts.failed++;
+      console.error('Could not finish the photo write of %s: %s', resourceName, errorMessage_(err));
+    }
+  });
   return counts;
 }
 
