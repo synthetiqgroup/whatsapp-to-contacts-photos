@@ -22,7 +22,7 @@
 
 ### Tests locaux
 
-`node --test apps-script/test/` : teste `Code.gs` contre un faux service People (aucun accès au compte).
+`node --test 'apps-script/test/*.test.mjs'` : teste `Code.gs` contre un faux service People (aucun accès au compte).
 
 ### Valider (fonctions de `Diagnostics.gs`)
 

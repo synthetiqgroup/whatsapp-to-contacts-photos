@@ -1,5 +1,5 @@
 // Local tests of apps-script/Code.gs against a fake People service.
-// Run: node --test apps-script/test/
+// Run: node --test 'apps-script/test/*.test.mjs'
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
