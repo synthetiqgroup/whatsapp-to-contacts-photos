@@ -137,3 +137,53 @@ Mettre à jour plus tard :
 ```bash
 git -C ~/whatsapp-to-contacts-photos pull
 ```
+
+### 2.4 Clés du coffre Android (`termux-keystore`)
+
+Deux clés, créées une seule fois, **non exportables** (elles ne quittent jamais le coffre matériel) :
+
+| Alias | Type | Rôle |
+|---|---|---|
+| `wcp-sign` | EC P-256 | Signer les requêtes envoyées à la web app Apps Script |
+| `wcp-session` | RSA 2048 | Dériver la clé de chiffrement de la session WhatsApp (signature RSA déterministe) |
+
+L'option `-u` est volontairement omise : avec elle, la clé ne serait utilisable qu'après un déverrouillage
+récent du téléphone, ce qui bloquerait les passages planifiés.
+
+```bash
+termux-keystore generate wcp-sign -a EC -s 256
+```
+
+```bash
+termux-keystore generate wcp-session -a RSA -s 2048
+```
+
+```bash
+termux-keystore list -d
+```
+
+Attendu : les deux alias, avec leurs paramètres **publics** (sans danger à copier).
+
+> Les clés sont liées à l'appli Termux : désinstaller Termux ou effacer ses données les détruit.
+> Il faudra alors en recréer, mettre à jour la clé publique côté Apps Script et réappairer WhatsApp.
+
+#### Vérifications
+
+Signature EC (deux exécutions → deux signatures **différentes**, normal pour ECDSA) :
+
+```bash
+printf 'test' | termux-keystore sign wcp-sign SHA256withECDSA | base64 -w0; echo
+```
+
+Signature vérifiable :
+
+```bash
+printf 'test' > $PREFIX/tmp/msg && termux-keystore sign wcp-sign SHA256withECDSA < $PREFIX/tmp/msg > $PREFIX/tmp/sig && termux-keystore verify wcp-sign SHA256withECDSA $PREFIX/tmp/sig < $PREFIX/tmp/msg
+```
+
+Signature RSA déterministe (deux exécutions → la **même** empreinte ; message de test jetable,
+différent du défi réel utilisé pour dériver la clé) :
+
+```bash
+printf 'determinism check' | termux-keystore sign wcp-session SHA256withRSA | sha256sum
+```
