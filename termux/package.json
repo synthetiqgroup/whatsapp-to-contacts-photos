@@ -1,0 +1,17 @@
+{
+  "name": "whatsapp-to-contacts-photos-termux",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "pair": "node bin/pair.js",
+    "probe": "node bin/probe.js",
+    "test": "node --test 'test/*.test.js'"
+  },
+  "dependencies": {
+    "baileys": "7.0.2",
+    "pino": "9.14.0"
+  }
+}

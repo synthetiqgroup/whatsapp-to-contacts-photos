@@ -29,7 +29,7 @@ Téléphone Android                                Compte Google
 | Termux (`com.termux`) | F-Droid (dépôt principal) | 0.118.3 (1002) |
 | Termux:API (`com.termux.api`) | F-Droid (dépôt principal) | 0.53.0 (1002) |
 | Paquets Termux | `pkg install nodejs-lts git openssh termux-api` | Node 24.23 (Termux, 2026-12-04) ; Mac de dev aligné sur `node@24` (Homebrew) |
-| Baileys | npm `baileys` | 7.0.1 |
+| Baileys | npm `baileys` (sans dépendances optionnelles : `legacy-peer-deps`) | 7.0.2 |
 
 Ne pas mélanger les sources (Play Store, GitHub, IzzyOnDroid) : même `sharedUserId`.
 Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux Vault.
@@ -154,7 +154,15 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 
 ## Points à valider pendant l'implémentation
 
-- [ ] Baileys 7.0.1 : `requestPairingCode`, requête brute de photo de profil pour récupérer l'identifiant, `onWhatsApp` pour la correspondance des numéros.
+- [ ] Baileys 7.0.2 (lu dans le code source, à confirmer sur le téléphone avec `npm run pair` et `npm run probe`) :
+      - `requestPairingCode(numéro)` à la réception du premier `qr` ; l'appairage se termine par une fermeture
+        « restart required » (515) puis une reconnexion. `creds.registered` n'est jamais mis à jour par Baileys :
+        une session appairée se reconnaît à `creds.account`.
+      - `profilePictureUrl(jid, 'image')` ne renvoie que l'URL ; l'identifiant est lu dans la réponse brute
+        (`<picture id=… url=…>`) captée sur l'événement `CB:iq,,picture` pendant la requête de Baileys
+        (qui ajoute lui-même le jeton de confidentialité `tctoken`). Erreurs 404 = pas de photo, 401 = masquée.
+      - `onWhatsApp(...numéros E.164)` pour la correspondance des numéros.
+      - Nom affiché dans la demande d'appairage : `${browser[1]} (${browser[0]})` → « Chrome (Termux Contact Photos) ».
 - [x] `termux-keystore` : EC (256/384/521) et RSA (2048/3072/4096), clés dans le matériel sécurisé, sans authentification
       utilisateur. `sign` lit stdin et écrit la signature brute (ECDSA : DER). Clés `wcp-sign` (EC P-256) et `wcp-session`
       (RSA 2048) créées le 2026-12-04 ; signatures vérifiées hors du téléphone avec la seule clé publique (x, y).

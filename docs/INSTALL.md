@@ -187,3 +187,63 @@ différent du défi réel utilisé pour dériver la clé) :
 ```bash
 printf 'determinism check' | termux-keystore sign wcp-session SHA256withRSA | sha256sum
 ```
+
+### 2.5 Projet Node et appairage WhatsApp
+
+Dépendances (versions figées par `termux/package-lock.json` ; `termux/.npmrc` évite d'installer les
+dépendances optionnelles de Baileys, comme `sharp`, qui ne compilent pas sur Android) :
+
+```bash
+cd ~/whatsapp-to-contacts-photos/termux && npm ci
+```
+
+Les avertissements `install-scripts` sont attendus (npm bloque les scripts d'installation, aucun n'est nécessaire).
+
+Tests locaux (aucun accès à WhatsApp ni au coffre) :
+
+```bash
+npm test
+```
+
+Attendu : `ℹ fail 0`.
+
+#### Appairage (une seule fois)
+
+Remplacer le numéro par **son propre numéro WhatsApp**, au format international :
+
+```bash
+npm run pair -- +33612345678
+```
+
+1. Le script dérive la clé de chiffrement depuis le coffre (`wcp-session`) et vérifie qu'elle est stable.
+2. Il affiche un **code d'appairage** à 8 caractères (aussi envoyé en notification).
+3. Dans WhatsApp : **Appareils connectés** → **Connecter un appareil** → **Connecter avec un numéro de
+   téléphone à la place** → saisir le code.
+4. Le script affiche `Paired as …`, attend 20 s la synchronisation initiale, enregistre la session chiffrée
+   et se déconnecte (sans délier l'appareil).
+
+Noter le nom d'appareil affiché dans **Appareils connectés** (point à valider de `docs/DESIGN.md`).
+
+La session est stockée chiffrée dans `~/.local/share/whatsapp-to-contacts-photos/session.enc`
+(hors du dépôt, lisible par Termux uniquement).
+
+#### Vérification des photos (lecture seule)
+
+Avec un ou plusieurs numéros de contacts qui ont une photo WhatsApp :
+
+```bash
+npm run probe -- +33611111111 +33622222222
+```
+
+Pour chaque numéro : présence sur WhatsApp, identifiant de photo et chemin de l'URL (deux fois, pour vérifier
+qu'ils sont stables), taille de l'image téléchargée. Ne modifie rien.
+
+#### Réappairer
+
+Dans WhatsApp, délier l'appareil (**Appareils connectés** → l'appareil → **Déconnecter**), puis :
+
+```bash
+rm ~/.local/share/whatsapp-to-contacts-photos/session.enc
+```
+
+et relancer `npm run pair`.
