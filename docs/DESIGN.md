@@ -183,6 +183,8 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [x] Vérification ECDSA P-256 côté Apps Script : pas de vérification native, ni de bibliothèque tierce → `P256.gs`,
       implémentation BigInt d'une centaine de lignes (vérification seule). Testée contre la crypto de Node et sur les
       vraies signatures du téléphone. Web app déployée le 2026-12-04 ; une requête signée par une autre clé est refusée.
+      Bout en bout depuis le téléphone le 2026-12-04 : `ping` et `list` signés par `wcp-sign` acceptés (~3 s par appel),
+      125 fiches, états none 121 / mine 3 / script 1 (le contact de test), cohérents avec `diagnose`.
 - [x] Chiffrement de la session : `termux-keystore` ne fait que signer. Signature RSA PKCS#1 v1.5 d'un défi fixe → HKDF → clé AES-256-GCM.
       Déterminisme de la signature `SHA256withRSA` vérifié le 2026-12-04 (deux signatures identiques). Implémenté (`termux/src/crypto.js`, `auth-state.js`) et utilisé par l'appairage.
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
