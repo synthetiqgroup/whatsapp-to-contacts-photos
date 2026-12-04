@@ -79,6 +79,9 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 10. Only the photo field and the `clientData` marker are modified (never the rest of the contact:
     birthdays, notes, etc. untouched).
 11. Same number on two contacts → both get the same photo.
+12. **Renumbered countries**: a current number with no WhatsApp account is replaced by its former number(s) when a
+    rule knows them (Côte d'Ivoire: 10 digits since 2021, accounts often still on the 8-digit number). Never when the
+    current number has an account. Rules, reasons and how to add a country: [LEGACY_NUMBERS.md](LEGACY_NUMBERS.md).
 
 ### Cases table
 

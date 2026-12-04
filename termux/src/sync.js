@@ -1,6 +1,7 @@
 // One run: compares Google Contacts with WhatsApp profile photos and sets the missing or changed ones.
 // Rules: docs/DESIGN.md ("Business rules" and "Cases table").
 // Pure orchestration: WhatsApp, Google and downloads are passed in, so it is testable without them.
+import { legacyNumbers } from './legacy-numbers.js';
 
 export const WA_LOOKUP_BATCH = 50;
 export const WA_PAUSE_MS = 500; // between two profile photo requests
@@ -36,7 +37,7 @@ export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
   const { listContacts, openWhatsApp, download, setPhotos, sleep, log } = deps;
   const counts = {
     contacts: 0, mine: 0, noPhoto: 0, kept: 0, unchanged: 0,
-    set: 0, updated: 0, failed: 0, skippedByLimit: 0, waRequests: 0,
+    set: 0, updated: 0, failed: 0, skippedByLimit: 0, waRequests: 0, viaFormerNumber: 0,
   };
 
   const contacts = await listContacts();
@@ -49,12 +50,17 @@ export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
   const actions = [];
   const wa = await openWhatsApp();
   try {
-    const numbers = [...new Set(candidates.flatMap((c) => c.numbers))];
+    // Former numbers of renumbered countries (src/legacy-numbers.js) are checked in the same lookups.
+    const current = new Set(candidates.flatMap((c) => c.numbers));
+    const former = new Set([...current].flatMap((n) => legacyNumbers(n)).filter((n) => !current.has(n)));
+    const numbers = [...current, ...former];
     const jids = new Map();
     for (let i = 0; i < numbers.length; i += WA_LOOKUP_BATCH) {
       for (const [number, jid] of await wa.lookup(numbers.slice(i, i + WA_LOOKUP_BATCH))) jids.set(number, jid);
     }
-    log(`WhatsApp: ${jids.size} of ${numbers.length} numbers have an account`);
+    const formerFound = [...former].filter((n) => jids.has(n)).length;
+    log(`WhatsApp: ${[...current].filter((n) => jids.has(n)).length} of ${current.size} numbers have an account` +
+      (former.size ? `; former numbers (renumbered countries): ${formerFound} of ${former.size}` : ''));
 
     const photos = new Map(); // number → { url, id } | null; one request per number (rule 11)
     const photoOf = async (number) => {
@@ -71,9 +77,16 @@ export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
     for (const contact of candidates) {
       let chosen = null;
       for (const number of contact.numbers) { // rule 2: first number, in the contact's order, with a photo
-        if (!jids.has(number)) continue;
-        const photo = await photoOf(number);
-        if (photo) { chosen = { number, ...photo }; break; }
+        // Rule 12: a current number without an account is replaced by its former number(s), if any has one.
+        const tries = jids.has(number) ? [number] : legacyNumbers(number).filter((n) => jids.has(n));
+        for (const n of tries) {
+          const photo = await photoOf(n);
+          if (photo) { chosen = { number: n, ...photo }; break; }
+        }
+        if (chosen) {
+          if (chosen.number !== number) counts.viaFormerNumber++;
+          break;
+        }
       }
       const action = decide(contact.photo, chosen);
       if (action === 'no-photo') counts.noPhoto++;

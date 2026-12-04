@@ -255,3 +255,45 @@ test('history: recorded at start, replaced at end, a run cut short is marked int
   assert.match(formatEntry(entries[0]), /INTERRUPTED/);
   assert.match(formatEntry(entries[1]), /OK \(360 s\) 48 set/);
 });
+
+// Former numbers of renumbered countries (rule 12). Fictitious Côte d'Ivoire numbers.
+const CI_NEW = '+2250700000001', CI_OLD = '+22500000001';
+
+test('former number: used when the current number has no WhatsApp account', async () => {
+  const wa = fakeWhatsApp({ [CI_OLD]: 'old' });
+  const d = deps([{ resourceName: 'people/c1', numbers: [CI_NEW], photo: none }], wa);
+  const { counts } = await runSync(d);
+  assert.equal(counts.set, 1);
+  assert.equal(counts.viaFormerNumber, 1);
+  assert.equal(d.writes[0].sourceNumber, CI_OLD, 'the marker keeps the number that gave the photo');
+  assert.ok(d.lines.some((l) => l.includes('former numbers (renumbered countries): 1 of 1')));
+  assert.ok(!d.lines.join('\n').includes('+225'), 'no phone number in the log');
+});
+
+test('former number: ignored when the current number has an account, even without a photo', async () => {
+  const wa = fakeWhatsApp({ [CI_NEW]: null, [CI_OLD]: 'old' });
+  const d = deps([{ resourceName: 'people/c1', numbers: [CI_NEW], photo: none }], wa);
+  const { counts } = await runSync(d);
+  assert.equal(counts.set, 0);
+  assert.equal(counts.noPhoto, 1);
+  assert.deepEqual(wa.requests, [CI_NEW], 'no photo request for the former number');
+});
+
+test('former number: the next run is unchanged, and switches when the account moves to the new number', async () => {
+  const contact = { resourceName: 'people/c1', numbers: [CI_NEW], photo: script('old', CI_OLD) };
+  let r = await runSync(deps([contact], fakeWhatsApp({ [CI_OLD]: 'old' })));
+  assert.equal(r.counts.unchanged, 1);
+  const d = deps([contact], fakeWhatsApp({ [CI_NEW]: 'new', [CI_OLD]: 'old' }));
+  r = await runSync(d);
+  assert.equal(r.counts.updated, 1);
+  assert.equal(d.writes[0].sourceNumber, CI_NEW);
+});
+
+test('former number: a number without a rule changes nothing (no extra lookup)', async () => {
+  const wa = fakeWhatsApp({ [A]: '1' });
+  const d = deps([{ resourceName: 'people/c1', numbers: [A, B], photo: none }], wa);
+  const { counts } = await runSync(d);
+  assert.equal(counts.set, 1);
+  assert.equal(counts.viaFormerNumber, 0);
+  assert.ok(!d.lines.some((l) => l.includes('former numbers')));
+});

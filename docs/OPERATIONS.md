@@ -39,6 +39,20 @@ Sent by `checkHeartbeat` (apps-script/Heartbeat.gs) when no run has gone to the 
 Phone gone for good: [Phone lost](#phone-lost-or-session-suspected-stolen). Stop the alerts on purpose:
 `removeHeartbeatTrigger` in the Apps Script editor.
 
+## A contact has a WhatsApp photo but did not get it
+
+Check, in this order:
+
+- The contact has a photo you set yourself (state `mine`): never touched, by design.
+- The photo is hidden from you in WhatsApp (privacy setting "My contacts" without you, or "Nobody").
+- The number saved in Google Contacts is not the one of the WhatsApp account. Typical case: a renumbered country,
+  where the account kept the former number. If a rule exists for the country (docs/LEGACY_NUMBERS.md), the run
+  already handles it; otherwise add a rule, or add the former number to the contact.
+- The number is saved without a country code and the contact is abroad: check `DEFAULT_COUNTRY_CODE`
+  (INSTALL, "Script properties"), or save the number with its `+`.
+
+`npm run sync -- --dry-run` shows the counts; `diagnose` in the Apps Script editor shows the numbers it ignores.
+
 ## A run fails
 
 | Message (history, notification, `run.log`) | Cause | Fix |

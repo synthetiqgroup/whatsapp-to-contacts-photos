@@ -3,6 +3,13 @@
 Releases are `vX.Y.Z` tags; the phone runs the latest one (`sh termux/setup.sh update`).
 A release that changes `apps-script/` also needs `npm run deploy` (see docs/OPERATIONS.md, "Update").
 
+## v1.2.0 — 2026-12-04
+
+- Renumbered countries: a contact saved with a current number that has no WhatsApp account is looked up under its
+  former number, when a rule knows it. First rule: Côte d'Ivoire (10 digits since 2021-01-31). Countries without a
+  rule are not affected. New counter `viaFormerNumber`. See docs/LEGACY_NUMBERS.md to add a country.
+  Phone only: `sh termux/setup.sh update`, nothing to deploy on the Apps Script side.
+
 ## v1.1.1 — 2026-12-04
 
 - Validated end to end from scratch: new Apps Script project, Termux and Termux:API reinstalled, `setup.sh`,

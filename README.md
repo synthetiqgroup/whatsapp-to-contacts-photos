@@ -16,6 +16,7 @@ assigned them a photo yourself. Runs on your own Android phone (Termux) and your
 - [docs/DESIGN.md](docs/DESIGN.md) — design, business rules, security, decisions
 - [docs/INSTALL.md](docs/INSTALL.md) — installation (Google account, then the phone with one script)
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — day-to-day operations and incidents
+- [docs/LEGACY_NUMBERS.md](docs/LEGACY_NUMBERS.md) — renumbered countries (former WhatsApp numbers), and how to add yours
 - [CHANGELOG.md](CHANGELOG.md) — releases
 
 ## Disclaimer
