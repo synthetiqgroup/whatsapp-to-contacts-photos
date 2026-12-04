@@ -82,9 +82,28 @@ test('storage: one run at a time, stale lock taken over', async () => {
   await release();
   const again = await acquireLock(dir);
   await again();
-  await writeFile(join(dir, 'run.lock'), '999999'); // pid that does not exist
+  await writeFile(join(dir, 'run.lock'), '999999'); // old format, pid that does not exist
   const takeover = await acquireLock(dir);
   await takeover();
+});
+
+test('storage: a lock left by an earlier boot is taken over, even if its pid is alive', async () => {
+  const dir = await tmp();
+  const alive = process.ppid; // a live process that is not this one
+  await writeFile(join(dir, 'run.lock'), JSON.stringify({ pid: alive, boot: 'boot-1' }));
+  await assert.rejects(acquireLock(dir, { boot: async () => 'boot-1' }), /Another run is in progress/);
+  const release = await acquireLock(dir, { boot: async () => 'boot-2' });
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'run.lock'), 'utf8')), { pid: process.pid, boot: 'boot-2' });
+  await release();
+
+  // Boot time fallback: same boot within a minute (clock adjustments), another boot beyond.
+  await writeFile(join(dir, 'run.lock'), JSON.stringify({ pid: alive, boot: 1_000_000 }));
+  await assert.rejects(acquireLock(dir, { boot: async () => 1_030_000 }), /Another run is in progress/);
+  await (await acquireLock(dir, { boot: async () => 1_090_000 }))();
+
+  // Old format with a live pid: still respected.
+  await writeFile(join(dir, 'run.lock'), String(alive));
+  await assert.rejects(acquireLock(dir), /Another run is in progress/);
 });
 
 test('auth state: persists creds and keys (Buffers included), encrypted, deletions applied', async () => {
