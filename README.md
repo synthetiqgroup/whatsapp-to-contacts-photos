@@ -1,4 +1,4 @@
-# wa-contact-photos
+# whatsapp-to-contacts-photos
 
 Met la photo de profil WhatsApp de mes contacts dans Google Contacts, quand ils en ont une
 et que je ne leur ai pas assigné de photo. Tourne sur mon téléphone (Termux) et mon compte

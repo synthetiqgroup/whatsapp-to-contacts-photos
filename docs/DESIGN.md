@@ -1,4 +1,4 @@
-# Conception — wa-contact-photos
+# Conception — whatsapp-to-contacts-photos
 
 Utiliser la photo de profil WhatsApp d'un contact comme photo dans Google Contacts,
 quand il en a une et que le contact n'a pas de photo assignée par moi.
