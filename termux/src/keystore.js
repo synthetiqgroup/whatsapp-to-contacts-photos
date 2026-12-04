@@ -37,6 +37,9 @@ export function keystoreSign(alias, algorithm, data, { command = 'termux-keystor
       }
       resolve(signature);
     });
+    // A command that exits without reading its input (missing key, wrong arguments) closes the pipe:
+    // the write then fails with EPIPE. The exit code, handled above, is the error to report.
+    child.stdin.on('error', () => {});
     child.stdin.end(data);
   });
 }
