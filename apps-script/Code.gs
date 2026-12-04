@@ -22,6 +22,7 @@ const WA_PHOTO_ID_RE = /^[\w.-]{1,64}$/;
 const JPEG_BASE64_PREFIX = '/9j/'; // base64 of the JPEG magic bytes FF D8 FF
 const MAX_PHOTO_BASE64_LENGTH = 5 * 1024 * 1024;
 const ROLLBACK_TIME_BUDGET_MS = 4 * 60 * 1000; // Apps Script stops executions after 6 minutes
+const ROLLBACK_LOCK_WAIT_MS = 60 * 1000;
 
 /* ------------------------------------------------------------------ */
 /* API actions (called by the web app, see WebApp.gs)                  */
@@ -116,6 +117,21 @@ function validateSetPhotoParams_(resourceName, jpegBase64, waPhotoId, sourceNumb
  * Stops before the Apps Script time limit: run again until "remaining: 0 · failed: 0".
  */
 function removeScriptPhotos() {
+  // Same lock as the web app: a phone run waits (then gets "busy") instead of writing
+  // to the same contacts at the same time.
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(ROLLBACK_LOCK_WAIT_MS)) {
+    console.log('A phone run is using the web app: try again in a few minutes.');
+    return null;
+  }
+  try {
+    return removeScriptPhotosLocked_();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function removeScriptPhotosLocked_() {
   const deadline = Date.now() + ROLLBACK_TIME_BUDGET_MS;
   const counts = { removed: 0, cleared: 0, failed: 0, remaining: 0 };
 

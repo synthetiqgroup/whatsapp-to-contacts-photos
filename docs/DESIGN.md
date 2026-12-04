@@ -91,7 +91,14 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 
 - `termux-job-scheduler` lance un passage **tous les 3 jours** (intervalle fixe, persisté au redémarrage,
   uniquement avec réseau). Pas de logique de rattrapage : un passage raté attend le suivant.
-- Petite pause entre les requêtes WhatsApp et entre les écritures Google.
+- Petite pause entre les requêtes WhatsApp (1 s) et entre les écritures Google (2 s).
+- Android impose une période de 15 min minimum (`termux-job-scheduler`, JobScheduler) : utilisé seulement pour les tests.
+- Déroulé d'un passage (`termux/src/sync.js`) : `list` → numéros des fiches sans photo à moi → `onWhatsApp` par lots
+  de 50 → photo de profil numéro par numéro, dans l'ordre de chaque fiche, en s'arrêtant au premier qui a une photo
+  (une seule requête par numéro) → **fermeture de WhatsApp** → téléchargement et `setPhoto` pour chaque photo à poser
+  ou à mettre à jour. Une fiche en échec n'arrête pas les autres ; 3 échecs de suite arrêtent le passage.
+- Options : `--dry-run` (rien n'est écrit), `--limit N` (au plus N écritures de photo).
+- Retour arrière et passage du téléphone ne se chevauchent pas : `removeScriptPhotos` prend le verrou de la web app.
 
 ## Session WhatsApp
 
@@ -106,6 +113,8 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 ## Journal
 
 - Chaque passage est noté : début, fin, résultat, nombre de photos mises à jour (chiffré comme la session).
+  Fichier `history.enc` du dossier de données (500 derniers passages), lu par `npm run history`.
+  Un passage programmé écrit aussi sa sortie (sans numéros) dans `run.log` et finit par une notification.
 - But : comparer avec la « dernière activité » de WhatsApp. Une activité WhatsApp plus récente que le
   dernier passage du journal = session utilisée par quelqu'un d'autre → révoquer.
 - Pas de contrôle automatique du nombre d'appareils liés (jugé inutile).

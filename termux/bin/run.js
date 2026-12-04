@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// One run: sets the WhatsApp profile photos in Google Contacts (rules: docs/DESIGN.md).
+// Usage: npm run sync [-- --dry-run] [-- --limit 5] [-- --scheduled]
+//   --dry-run    decide everything, write nothing in Google Contacts
+//   --limit N    at most N photo writes
+//   --scheduled  started by termux-job-scheduler: noted as such and ends with a notification
+// Never prints phone numbers (only counts and Google resource names).
+import { spawn } from 'node:child_process';
+import { parseArgs } from 'node:util';
+import { useEncryptedAuthState } from '../src/auth-state.js';
+import { webAppUrl } from '../src/config.js';
+import { deriveSessionKey } from '../src/crypto.js';
+import { callWebApp } from '../src/google.js';
+import { appendHistory, formatEntry } from '../src/history.js';
+import { acquireLock, ensureDataDir } from '../src/storage.js';
+import { downloadPhoto, runSync } from '../src/sync.js';
+import { close, connect, createLogger, fetchProfilePhoto, lookupNumbers } from '../src/whatsapp.js';
+
+const { values: opts } = parseArgs({
+  options: {
+    'dry-run': { type: 'boolean', default: false },
+    limit: { type: 'string' },
+    scheduled: { type: 'boolean', default: false },
+  },
+});
+const limit = opts.limit === undefined ? Infinity : Number(opts.limit);
+if (!(limit > 0) || (limit !== Infinity && !Number.isInteger(limit))) {
+  console.error('--limit must be a positive integer');
+  process.exit(2);
+}
+
+const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
+const entry = {
+  start: new Date().toISOString(),
+  trigger: opts.scheduled ? 'scheduled' : 'manual',
+  mode: opts['dry-run'] ? 'dry-run' : 'run',
+  limit: limit === Infinity ? null : limit,
+};
+
+let key;
+let release;
+try {
+  release = await acquireLock(await ensureDataDir());
+  const url = await webAppUrl();
+  key = await deriveSessionKey();
+  const auth = await useEncryptedAuthState(key);
+  const logger = createLogger();
+
+  const result = await runSync({
+    listContacts: async () => (await callWebApp(url, 'list')).contacts,
+    openWhatsApp: async () => {
+      const sock = await connect(auth, logger);
+      return {
+        lookup: (numbers) => lookupNumbers(sock, numbers),
+        fetchPhoto: (jid) => fetchProfilePhoto(sock, jid),
+        close: async () => { await close(sock); await auth.flush(); },
+      };
+    },
+    download: (photoUrl) => downloadPhoto(photoUrl),
+    setPhoto: (params) => callWebApp(url, 'setPhoto', params),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    log,
+  }, { dryRun: opts['dry-run'], limit });
+
+  entry.counts = { ...result.counts, planned: result.planned?.length };
+  entry.ok = result.counts.failed === 0;
+  if (result.planned) {
+    const byAction = {};
+    for (const p of result.planned) byAction[p.action] = (byAction[p.action] || 0) + 1;
+    log(`Dry run, nothing written: ${JSON.stringify(byAction)}`);
+  }
+  log(`Done: ${JSON.stringify(result.counts)}`);
+  process.exitCode = entry.ok ? 0 : 3;
+} catch (err) {
+  entry.ok = false;
+  entry.error = err.message;
+  if (err.counts) entry.counts = err.counts;
+  log(`Run failed: ${err.message}`);
+  process.exitCode = 1;
+} finally {
+  entry.end = new Date().toISOString();
+  if (key) await appendHistory(key, entry).catch((err) => log(`Could not write the history: ${err.message}`));
+  if (release) await release();
+}
+
+if (opts.scheduled) await notify(formatEntry(entry));
+process.exit(process.exitCode ?? 0);
+
+/** Best effort: a missing Termux:API must not turn a good run into a failure. */
+function notify(text) {
+  return new Promise((resolve) => {
+    const child = spawn('termux-notification', ['--id', 'wcp-run', '--title', 'Contact photos', '--content', text], { stdio: 'ignore' });
+    const timer = setTimeout(() => { child.kill(); resolve(); }, 15_000);
+    child.on('error', () => { clearTimeout(timer); resolve(); });
+    child.on('close', () => { clearTimeout(timer); resolve(); });
+  });
+}

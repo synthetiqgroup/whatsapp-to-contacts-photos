@@ -11,6 +11,9 @@
     "public-key": "node bin/public-key.js",
     "set-url": "node bin/set-url.js",
     "google-check": "node bin/google-check.js",
+    "sync": "node bin/run.js",
+    "history": "node bin/history.js",
+    "schedule": "node bin/schedule.js",
     "test": "node --test 'test/*.test.js'"
   },
   "dependencies": {

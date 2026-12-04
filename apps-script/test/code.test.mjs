@@ -10,6 +10,7 @@ const code = readFileSync(new URL('../Code.gs', import.meta.url), 'utf8');
 const JPEG = '/9j/4AAQ';
 const NUM = '+33600000001';
 
+let lockBusy = false;
 let db, ctx, n, logs, errors;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -47,11 +48,12 @@ function fakePeople() {
 }
 
 beforeEach(() => {
-  db = {}; n = 0; logs = []; errors = [];
+  db = {}; n = 0; logs = []; errors = []; lockBusy = false;
   const fmt = (f, a) => a.reduce((s, x) => s.replace('%s', x), String(f));
   ctx = vm.createContext({
     People: fakePeople(),
     Utilities: { sleep() {} },
+    LockService: { getScriptLock: () => ({ tryLock: () => !lockBusy, releaseLock() {} }) },
     console: { log: (f, ...a) => logs.push(fmt(f, a)), error: (f, ...a) => errors.push(fmt(f, a)) },
   });
   vm.runInContext(code, ctx);
@@ -187,6 +189,15 @@ test('rollback: only script photos, every marker cleared, safe to run again', ()
   assert.match(logs.at(-1), /removed: 1 · markers cleared: 2 · failed: 0 · remaining: 0/);
   ctx.removeScriptPhotos();
   assert.match(logs.at(-1), /removed: 0 · markers cleared: 0 · failed: 0 · remaining: 0/);
+});
+
+test('rollback: waits for the web app lock and changes nothing when busy', () => {
+  contact(1, {});
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
+  lockBusy = true;
+  assert.equal(ctx.removeScriptPhotos(), null);
+  assert.match(logs.at(-1), /phone run is using the web app/);
+  assert.equal(ctx.photoStatus_(db['people/c1']).state, 'script');
 });
 
 test('rollback: one failing contact does not stop the others', () => {

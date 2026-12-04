@@ -10,5 +10,6 @@ Google (Apps Script), sans service tiers.
 ## État
 
 - Apps Script : logique People API validée sur le compte ; web app signée déployée.
-- Termux : session WhatsApp appairée et chiffrée, lecture des photos validée, client de la web app écrit.
-- Reste : l'exécution complète (comparaison, envoi des photos, journal), la planification et le menu.
+- Termux : session WhatsApp appairée et chiffrée, web app validée depuis le téléphone ; passage complet, journal et
+  planification écrits, à valider sur le téléphone.
+- Reste : le menu `photos`.

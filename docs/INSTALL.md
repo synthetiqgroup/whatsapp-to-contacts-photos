@@ -104,6 +104,8 @@ curl -sL https://script.google.com/macros/s/ID_DU_DEPLOIEMENT/exec
 
 Fonction `removeScriptPhotos` dans `Code.gs`, à lancer depuis l'éditeur. Elle supprime uniquement les photos
 posées par le script et efface les marqueurs. Si le journal indique « remaining » ou « failed » supérieur à 0, la relancer.
+Elle prend le même verrou que la web app : si un passage du téléphone est en cours, elle attend jusqu'à 1 min, puis
+s'arrête sans rien faire (« A phone run is using the web app ») ; la relancer après le passage.
 
 ## 2. Termux (téléphone)
 
@@ -335,3 +337,54 @@ npm run google-check
 Attendu : `ping: {"pong":true,…}` puis `list: N contacts, … photo states {…}`.
 `Web app refused ping: unauthorized` signifie que la clé publique du script ne correspond pas à `wcp-sign`
 (ou que l'horloge du téléphone a plus de 5 minutes d'écart) ; le détail est dans **Exécutions** de l'éditeur Apps Script.
+
+### 2.7 Passage complet
+
+Un passage : liste des contacts (web app), recherche des photos WhatsApp (seulement pour les fiches sans photo à moi,
+une requête par numéro, 1 s entre deux requêtes), fermeture de WhatsApp, puis envoi des photos à poser ou à mettre à
+jour (2 s entre deux envois). N'affiche jamais de numéro : seulement des nombres et des identifiants de fiche
+(`people/c…`). Chaque passage est noté dans le journal chiffré (`history.enc` dans le dossier de données).
+
+Simulation (n'écrit rien dans Contacts) :
+
+```bash
+npm run sync -- --dry-run
+```
+
+Passage limité (au plus N photos posées), puis passage complet :
+
+```bash
+npm run sync -- --limit 5
+```
+
+```bash
+npm run sync
+```
+
+Un passage relancé sans changement ne doit rien écrire (`set: 0`, `updated: 0`). Si une fiche échoue, les autres
+continuent ; après 3 échecs de suite, le passage s'arrête (le suivant reprendra). Code de sortie : 0 = OK,
+3 = terminé avec des échecs, 1 = arrêté.
+
+Journal des passages :
+
+```bash
+npm run history
+```
+
+### 2.8 Planification
+
+Passage périodique par `termux-job-scheduler` (survit au redémarrage, seulement avec du réseau). Android impose
+**15 min minimum**. Remplacer l'intervalle reprogramme la même tâche.
+
+```bash
+npm run schedule -- 3d
+```
+
+Autres formes : `15m`, `12h` ; `npm run schedule -- status` (tâche programmée) ; `npm run schedule -- off` (arrêt).
+
+Un passage programmé écrit sa sortie dans `~/.local/share/whatsapp-to-contacts-photos/run.log` et se termine par une
+notification « Contact photos » (résumé du passage). Pour suivre :
+
+```bash
+tail -n 30 ~/.local/share/whatsapp-to-contacts-photos/run.log
+```

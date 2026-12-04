@@ -1,0 +1,144 @@
+// One run: compares Google Contacts with WhatsApp profile photos and sets the missing or changed ones.
+// Rules: docs/DESIGN.md ("Règles métier" and "Tableau des cas").
+// Pure orchestration: WhatsApp, Google and downloads are passed in, so it is testable without them.
+
+export const WA_LOOKUP_BATCH = 50;
+export const WA_PAUSE_MS = 1_000; // between two profile photo requests
+export const GOOGLE_PAUSE_MS = 2_000; // between two photo writes
+export const MAX_CONSECUTIVE_FAILURES = 3; // then the run stops: something is wrong for every contact
+const MAX_JPEG_BYTES = 3.5 * 1024 * 1024; // Apps Script refuses more than 5 MB of base64
+
+/**
+ * What to do for one contact, given its Google state and the WhatsApp photo retained for it
+ * (first number of the contact, in order, that has a photo; null when none has one).
+ */
+export function decide(photoState, chosen) {
+  if (photoState.state === 'mine') return 'mine'; // rule 3: never touched
+  if (!chosen) return photoState.state === 'script' ? 'keep' : 'no-photo'; // rule 7
+  if (photoState.state === 'none') return 'set'; // includes a script photo I deleted (rule 8)
+  if (photoState.waPhotoId === chosen.id && photoState.sourceNumber === chosen.number) return 'unchanged';
+  return 'update';
+}
+
+/**
+ * @param deps.listContacts   () => [{ resourceName, numbers, photo: { state, waPhotoId?, sourceNumber? } }]
+ * @param deps.openWhatsApp   () => { lookup(numbers) => Map(number → jid), fetchPhoto(jid) => { url, id } | null, close() }
+ * @param deps.download       (url) => Buffer
+ * @param deps.setPhoto       ({ resourceName, jpegBase64, waPhotoId, sourceNumber }) => any
+ * @param deps.sleep          (ms) => Promise
+ * @param deps.log            (line) => void   (never given phone numbers)
+ * @param options.dryRun      decide everything, write nothing
+ * @param options.limit       at most this many photo writes (set + update)
+ */
+export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
+  const { listContacts, openWhatsApp, download, setPhoto, sleep, log } = deps;
+  const counts = {
+    contacts: 0, mine: 0, noPhoto: 0, kept: 0, unchanged: 0,
+    set: 0, updated: 0, failed: 0, skippedByLimit: 0, waRequests: 0,
+  };
+
+  const contacts = await listContacts();
+  counts.contacts = contacts.length;
+  const candidates = contacts.filter((c) => c.photo.state !== 'mine');
+  counts.mine = contacts.length - candidates.length;
+  log(`Google: ${contacts.length} contacts, ${candidates.length} without a photo of mine`);
+
+  // WhatsApp part: only what is needed, then the session is closed before any Google write.
+  const actions = [];
+  const wa = await openWhatsApp();
+  try {
+    const numbers = [...new Set(candidates.flatMap((c) => c.numbers))];
+    const jids = new Map();
+    for (let i = 0; i < numbers.length; i += WA_LOOKUP_BATCH) {
+      for (const [number, jid] of await wa.lookup(numbers.slice(i, i + WA_LOOKUP_BATCH))) jids.set(number, jid);
+    }
+    log(`WhatsApp: ${jids.size} of ${numbers.length} numbers have an account`);
+
+    const photos = new Map(); // number → { url, id } | null; one request per number (rule 11)
+    const photoOf = async (number) => {
+      if (!photos.has(number)) {
+        if (counts.waRequests > 0) await sleep(WA_PAUSE_MS);
+        counts.waRequests++;
+        const photo = await wa.fetchPhoto(jids.get(number));
+        photos.set(number, photo && photo.id ? photo : null);
+        if (photo && !photo.id) log('WhatsApp photo without an id: ignored (cannot detect changes)');
+      }
+      return photos.get(number);
+    };
+
+    for (const contact of candidates) {
+      let chosen = null;
+      for (const number of contact.numbers) { // rule 2: first number, in the contact's order, with a photo
+        if (!jids.has(number)) continue;
+        const photo = await photoOf(number);
+        if (photo) { chosen = { number, ...photo }; break; }
+      }
+      const action = decide(contact.photo, chosen);
+      if (action === 'no-photo') counts.noPhoto++;
+      else if (action === 'keep') counts.kept++;
+      else if (action === 'unchanged') counts.unchanged++;
+      else actions.push({ action, contact, chosen });
+    }
+  } finally {
+    await wa.close();
+  }
+
+  const writes = actions.filter((a) => a.action === 'set').length;
+  log(`Plan: ${writes} to set, ${actions.length - writes} to update, ${counts.unchanged} unchanged, ` +
+    `${counts.kept} kept (no WhatsApp photo any more), ${counts.noPhoto} without a WhatsApp photo`);
+
+  if (dryRun) {
+    return { counts, planned: actions.map((a) => ({ action: a.action, resourceName: a.contact.resourceName })) };
+  }
+
+  let consecutiveFailures = 0;
+  let done = 0;
+  for (const { action, contact, chosen } of actions) {
+    if (done >= limit) { counts.skippedByLimit++; continue; }
+    if (done > 0) await sleep(GOOGLE_PAUSE_MS);
+    done++;
+    try {
+      const jpeg = checkJpeg(await download(chosen.url));
+      await setPhoto({
+        resourceName: contact.resourceName,
+        jpegBase64: jpeg.toString('base64'),
+        waPhotoId: String(chosen.id),
+        sourceNumber: chosen.number,
+      });
+      counts[action === 'set' ? 'set' : 'updated']++;
+      consecutiveFailures = 0;
+    } catch (err) {
+      counts.failed++;
+      consecutiveFailures++;
+      log(`Failed for ${contact.resourceName}: ${err.message}`);
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        const left = actions.length - done;
+        throw Object.assign(new Error(`${consecutiveFailures} failures in a row, run stopped (${left} left)`), { counts });
+      }
+    }
+  }
+  return { counts };
+}
+
+export function checkJpeg(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) {
+    throw new Error('Downloaded photo is not a JPEG');
+  }
+  if (buf.length > MAX_JPEG_BYTES) throw new Error(`Downloaded photo too large (${buf.length} bytes)`);
+  return buf;
+}
+
+/** Downloads a WhatsApp photo (CDN URL), with one retry. */
+export async function downloadPhoto(url, { fetchImpl = fetch, timeoutMs = 30_000 } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) throw new Error(`photo download: HTTP ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
