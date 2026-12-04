@@ -1,7 +1,23 @@
 # Installation — whatsapp-to-contacts-photos
 
-Two parts: an Apps Script project in the Google account that holds the contacts (§ 1), then the phone (§ 2).
-On a new phone, § 2.0 does the whole phone part with one script; §§ 2.1 to 2.8 describe each step it takes.
+## What you need
+
+- The Google account that holds the contacts (Google Contacts).
+- An Android phone for Termux, with the Termux and Termux:API apps from F-Droid. It must stay on and online
+  most of the time: it runs the job. It can be the phone that has WhatsApp, or another one.
+- The phone that has your WhatsApp account, to link Termux as a device (Linked devices, like WhatsApp Web).
+- A computer is handy for § 1 (copying files into the Apps Script editor), not required afterwards.
+
+## Order
+
+1. § 1 — Apps Script: create the project, deploy the web app, note its URL. About 15 minutes.
+2. § 2.0 — phone: one script. It prints the phone's public key: paste it into the script property
+   `SIGNING_PUBLIC_KEY` (§ 1, "Script properties"), then give the script the web app URL. It then pairs
+   WhatsApp, makes a dry run and schedules the job.
+3. § 1, "Alert e-mail when runs stop": install the daily check.
+4. First real run: `npm run sync` on the phone.
+
+§§ 2.1 to 2.8 describe by hand each step of the phone script (troubleshooting, or install without it).
 Day-to-day operations and incidents: [OPERATIONS.md](OPERATIONS.md).
 
 ## 1. Apps Script (Google account)
@@ -19,26 +35,66 @@ Day-to-day operations and incidents: [OPERATIONS.md](OPERATIONS.md).
 4. Save. The **People API** advanced service is enabled by the manifest
    (it shows under **Services** in the left column).
 
-> From the command line with [clasp](https://github.com/google/clasp) (used for this project):
-> enable "Google Apps Script API" at <https://script.google.com/home/usersettings>, then from the repository root
-> `clasp login`, `clasp create --type standalone --title whatsapp-to-contacts-photos --rootDir apps-script`
-> (then restore `apps-script/appsscript.json` with `git checkout`, clasp overwrites it), then `clasp push`.
-> `.clasp.json` and `~/.clasprc.json` are not committed.
-
-### Local tests
+Or from the command line, with the [clasp](https://github.com/google/clasp) version pinned in the repository
+(computer with Node 24, repository root, after `npm ci`): enable "Google Apps Script API" at
+<https://script.google.com/home/usersettings>, then:
 
 ```bash
-node --test 'apps-script/test/*.test.mjs'
+npx clasp login
 ```
 
-Tests `Code.gs` against a fake People service, the ECDSA verification of `P256.gs` against Node's crypto,
-and `WebApp.gs` with requests built by the Termux client (`termux/src/google.js`). No access to the account.
-Expected: `ℹ fail 0`.
+```bash
+npx clasp create --type standalone --title whatsapp-to-contacts-photos --rootDir apps-script
+```
 
-### Validate (functions of `Diagnostics.gs`)
+```bash
+git checkout apps-script/appsscript.json && npx clasp push --force
+```
 
-Pick the function in the list at the top of the editor, then **Run**. The result shows in the
-**Execution log**. On the first run, Google asks for permission to access the contacts.
+(`clasp create` overwrites the manifest, hence the `git checkout`.) For a project already created by hand,
+`npx clasp clone <script id> --rootDir apps-script` instead of `create` (script id: **Project Settings** → **IDs**).
+`.clasp.json` and `~/.clasprc.json` stay out of the repository. `npm run deploy` (below) needs them.
+
+### Script properties
+
+**Project Settings** (gear icon) → **Script properties** → **Edit script properties** → **Add script property**,
+then **Save script properties**. No redeploy needed after a change.
+
+| Property | Required | Value |
+|---|---|---|
+| `SIGNING_PUBLIC_KEY` | yes | The line printed on the phone by `termux/setup.sh` or `npm run public-key`: `{"x":"…","y":"…"}` (64 hex characters each). Replace it if the phone's `wcp-sign` key is recreated. |
+| `DEFAULT_COUNTRY_CODE` | if not in France | Country calling code, digits only (`44`, `1`, `49`…), used for numbers saved without one (`07…`). Default `33` (France). Numbers saved as `+…` are not affected. |
+| `HEARTBEAT_MAX_AGE_DAYS` | no | Days without a successful run before the alert e-mail. Default `7`. |
+
+The project's time zone (`timeZone` in `appsscript.json`, `Europe/Paris`) sets the hour of the daily check
+and the dates in the Apps Script log; change it before pushing if needed.
+
+### Run a function from the editor
+
+Several steps below run a function by hand (validation, heartbeat, rollback):
+
+1. Open <https://script.google.com> → the project `whatsapp-to-contacts-photos`.
+2. In **Files** (left column), click the file that holds the function (e.g. `Heartbeat.gs`).
+3. In the toolbar above the code, pick the function in the drop-down list next to **Run** / **Debug**,
+   then click **Run**.
+4. The result shows in the **Execution log** at the bottom.
+
+**Permissions** — the first run, and the first run after `appsscript.json` asks for more (new `oauthScopes`),
+opens **Authorization required**:
+
+1. **Review permissions** → pick the Google account.
+2. "Google hasn't verified this app": normal, the project is yours and was never submitted to Google.
+   **Advanced** → **Go to whatsapp-to-contacts-photos (unsafe)**.
+3. Check the list (contacts, send e-mail as you, manage triggers, see your e-mail address), tick every box offered,
+   then **Allow**.
+
+Until new permissions are granted, the web app may refuse the phone's calls: grant them right after a deployment
+that adds some (`npm run deploy` reminds it). Granted permissions: <https://myaccount.google.com/permissions>.
+
+### Validate (optional, functions of `Diagnostics.gs`)
+
+`diagnose` alone is a good first check: read-only, it shows what the script sees of the contacts. The other
+functions test a full write/rollback cycle on a throwaway contact. Run them as described above, in this order.
 
 | Order | Function | What it checks |
 |---|---|---|
@@ -57,54 +113,32 @@ Deployed "execute as me", access "anyone" (settings fixed by `appsscript.json`).
 Google does not authenticate the caller: every request must be signed by the phone's `wcp-sign` key,
 otherwise the answer is `{"ok":false,"error":"unauthorized"}`.
 
-**Deployment** — once the web app exists, every update is one command from the repository root
-(tests, push, new version, web app moved to it, same URL; uses the clasp pinned in `package.json`):
+**First deployment**, in the editor: **Deploy** → **New deployment** → gear icon → **Web app**;
+**Execute as: Me**, **Who has access: Anyone** → **Deploy**. Google asks for the permissions
+([Permissions](#run-a-function-from-the-editor)), then shows the **Web app URL**:
+`https://script.google.com/macros/s/…/exec`. Copy it: the phone needs it in § 2.0.
+With clasp instead: `npx clasp create-version "v1"`, then `npx clasp create-deployment -V 1 -d "v1"`.
 
-```bash
-npm run deploy -- "what changed"
-```
+The URL **never** goes into the repository; keep a copy in your password manager. Anyone who has it still needs
+the phone's key to get an answer.
 
-First deployment, by hand with clasp:
+**Updates** (new release that changes `apps-script/`), keeping the same URL:
 
-```bash
-clasp push --force
-```
+- with clasp set up (§ 1, "Create the project"), from the repository root: tests, push, new version, web app
+  moved to it:
 
-```bash
-clasp create-version "description"
-```
+  ```bash
+  npm run deploy -- "what changed"
+  ```
 
-First deployment (replace `N` with the version number shown):
+- in the editor: paste the changed files, then **Deploy** → **Manage deployments** → pencil →
+  **Version: New version** → **Deploy**.
 
-```bash
-clasp create-deployment -V N -d "description"
-```
+If the update adds permissions (`oauthScopes` in `appsscript.json`), grant them right away by running any
+function ([Permissions](#run-a-function-from-the-editor)).
 
-Later updates by hand (what `npm run deploy` does): same URL, by reusing the deployment id
-(`clasp list-deployments`, the line that is **not** `@HEAD`):
-
-```bash
-clasp update-deployment DEPLOYMENT_ID -V N -d "description"
-```
-
-Without clasp: **Deploy** → **New deployment** → type **Web app**, **Execute as: Me**,
-**Who has access: Anyone**; for an update, **Deploy** → **Manage deployments** → pencil →
-**Version: New version**.
-
-Web app URL: `https://script.google.com/macros/s/DEPLOYMENT_ID/exec`. It **never** goes into the
-repository: it is entered on the phone (§ 2.6); keep a copy in your password manager.
-
-> The Apps Script parser rejects BigInt literals (`1n`): `P256.gs` uses `BigInt(1)`.
-
-**Public key** — **Project Settings** → **Script properties** → **Edit script properties** →
-**Add script property**:
-
-- Property: `SIGNING_PUBLIC_KEY`
-- Value: the line printed by `npm run public-key` on the phone (§ 2.6), of the form
-  `{"x":"…64 hex characters…","y":"…64 hex characters…"}`
-
-then **Save script properties**. No need to redeploy. If the `wcp-sign` key is recreated,
-replace this value.
+**Public key** — the property `SIGNING_PUBLIC_KEY` ([Script properties](#script-properties)), given by the
+phone in § 2.0.
 
 Quick check from any computer (must answer `unauthorized`, since the request is not signed):
 
@@ -116,11 +150,16 @@ curl -sL https://script.google.com/macros/s/DEPLOYMENT_ID/exec
 
 Every real run of the phone reports its result to the web app (`reportRun`). A daily check e-mails the
 account owner when no run has gone to the end for 7 days (phone off or lost, job cancelled, WhatsApp
-session revoked...), then every 3 days while it lasts. In the editor, run once:
+session revoked...), then every 3 days while it lasts. In the editor, file `Heartbeat.gs`, run once
+(see [Run a function from the editor](#run-a-function-from-the-editor)):
 
-1. `installHeartbeatTrigger` — creates the daily trigger (around 9:00). Google asks for two more
-   permissions: send e-mail as you, manage triggers.
-2. `testHeartbeatMail` — sends a test e-mail and lists the triggers (expected: `checkHeartbeat`).
+1. `installHeartbeatTrigger` — creates the daily trigger. Google asks for the extra permissions (send e-mail as you,
+   manage triggers, see your e-mail address): grant them. Expected log:
+   `Daily heartbeat check installed (around 9:00). Alert after 7 days without a successful run.`
+2. `testHeartbeatMail` — sends the e-mail "whatsapp-to-contacts-photos: test e-mail" to the account's Gmail.
+   Expected log: `Triggers: checkHeartbeat`.
+
+The trigger also shows in the editor under **Triggers** (clock icon, left column).
 
 The delay can be changed with the script property `HEARTBEAT_MAX_AGE_DAYS` (default `7`).
 `removeHeartbeatTrigger` stops the checks.
@@ -136,8 +175,8 @@ stops without doing anything ("A phone run is using the web app"); run it again 
 
 ### 2.0 Quick install (one script)
 
-Prerequisites: § 1 done; Termux and Termux:API installed from F-Droid (§ 2.1); the web app URL at hand.
-In Termux:
+Prerequisites: the web app deployed and its URL at hand (§ 1); Termux and Termux:API installed from F-Droid,
+battery set to unrestricted (§ 2.1). In Termux:
 
 ```bash
 pkg install -y git && git clone https://github.com/synthetiqgroup/whatsapp-to-contacts-photos.git ~/whatsapp-to-contacts-photos && sh ~/whatsapp-to-contacts-photos/termux/setup.sh
@@ -148,6 +187,13 @@ checks Termux:API, creates the keystore keys, installs the dependencies and runs
 for `SIGNING_PUBLIC_KEY` and asks for the web app URL, checks the web app, pairs WhatsApp (asks for your number),
 makes a dry run and offers to schedule a run every 3 days. It stops at the first problem with what to do; run it
 again once fixed: the steps already done are skipped.
+
+When it prints the public key, save it as `SIGNING_PUBLIC_KEY` ([Script properties](#script-properties)) before
+pasting the URL: the script checks the web app right after. Copy and paste in Termux: long press on the text →
+**Select** / **Copy**; long press → **Paste**. To move a value between the phone and a computer, send it to
+yourself (e-mail, notes) — the public key and the URL are not secrets in themselves, but keep the URL private.
+During pairing, the script shows an 8-character code (also as a notification): enter it in WhatsApp →
+**Linked devices** → **Link a device** → **Link with phone number instead** (details in § 2.5).
 
 Update to the latest release later (code, dependencies, tests, check; the schedule and the data are kept):
 
@@ -196,7 +242,7 @@ Checks:
 node --version
 ```
 
-Expected: `v` followed by the LTS version (note the major number: the development Mac must use the same one).
+Expected: `v` followed by the LTS version (note the major number: a development computer must use the same one).
 
 Hold Node at this version, so that a later `pkg upgrade` never changes it behind our back:
 
@@ -219,7 +265,7 @@ cd ~/whatsapp-to-contacts-photos/termux && npm ci && npm test && npm run sync --
 ```
 
 then hold it again (`apt-mark hold nodejs-lts`). For a new **major** version, also update `engines`,
-`EXPECTED_NODE_MAJOR` and the development Mac (`node@<major>` with Homebrew) in the repository first.
+`EXPECTED_NODE_MAJOR` and the development computer in the repository first.
 If Node changes anyway, runs go on but every log line, history entry and notification carries a warning.
 
 ```bash
@@ -366,7 +412,7 @@ and run `npm run pair` again.
 
 ### 2.6 Apps Script web app
 
-Public key to copy into the script property `SIGNING_PUBLIC_KEY` (§ 1, "Web app"):
+Public key to copy into the script property `SIGNING_PUBLIC_KEY` ([Script properties](#script-properties)):
 
 ```bash
 cd ~/whatsapp-to-contacts-photos/termux && npm run public-key
@@ -463,7 +509,8 @@ rm ~/.local/share/whatsapp-to-contacts-photos/run.lock
 
 ## 3. Development (computer)
 
-Node 24 (`engines` and `engine-strict`, as on the phone). From the repository root:
+Node 24 (`engines` and `engine-strict`, as on the phone; with Homebrew: `brew install node@24`). From the
+repository root:
 
 ```bash
 npm ci && npm ci --prefix termux && npm run hooks
@@ -478,7 +525,8 @@ installed (`brew install gitleaks`).
 npm run check
 ```
 
-Lint, private data check and all the tests: the same as the CI (`.github/workflows/ci.yml`), which also runs
+Lint, private data check and all the tests (Apps Script code against fake Google services, ECDSA verification
+against Node's crypto, Termux code; no access to any account): the same as the CI (`.github/workflows/ci.yml`), which also runs
 shellcheck and gitleaks on the whole history.
 
 Release: add a section to `CHANGELOG.md`, commit, then tag and push the tag (`git tag v1.2.0 && git push origin v1.2.0`).

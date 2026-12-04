@@ -11,7 +11,7 @@ const JPEG = '/9j/4AAQ';
 const NUM = '+33600000001';
 
 let lockBusy = false;
-let db, ctx, n, logs, errors;
+let db, ctx, n, logs, errors, props;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 /** Fake People API, mimicking the behaviour observed on a real account (2026-12-04). */
@@ -48,12 +48,13 @@ function fakePeople() {
 }
 
 beforeEach(() => {
-  db = {}; n = 0; logs = []; errors = []; lockBusy = false;
+  db = {}; n = 0; logs = []; errors = []; lockBusy = false; props = {};
   const fmt = (f, a) => a.reduce((s, x) => s.replace('%s', x), String(f));
   ctx = vm.createContext({
     People: fakePeople(),
     Utilities: { sleep() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => !lockBusy, releaseLock() {} }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null }) },
     console: { log: (f, ...a) => logs.push(fmt(f, a)), error: (f, ...a) => errors.push(fmt(f, a)) },
   });
   vm.runInContext(code, ctx);
@@ -76,6 +77,19 @@ test('phone number normalization', () => {
   assert.equal(N('12'), null);
   assert.equal(N('3615'), null);
   assert.equal(N(''), null);
+});
+
+test('phone number normalization: country set by the DEFAULT_COUNTRY_CODE property', () => {
+  props.DEFAULT_COUNTRY_CODE = '44';
+  const N = ctx.normalizeNumber_;
+  assert.equal(N('07700 900123'), '+447700900123');
+  assert.equal(N('+33 6 12 34 56 78'), '+33612345678', 'international numbers unchanged');
+  assert.equal(N('612345678'), null, 'the 9 bare digits rule is French only');
+});
+
+test('phone number normalization: an invalid DEFAULT_COUNTRY_CODE falls back to France', () => {
+  props.DEFAULT_COUNTRY_CODE = '+44';
+  assert.equal(ctx.normalizeNumber_('06 12 34 56 78'), '+33612345678');
 });
 
 test('numbers: contact order, canonicalForm first, no duplicates', () => {

@@ -3,6 +3,13 @@
 Releases are `vX.Y.Z` tags; the phone runs the latest one (`sh termux/setup.sh update`).
 A release that changes `apps-script/` also needs `npm run deploy` (see docs/OPERATIONS.md, "Update").
 
+## v1.1.0 — 2026-12-04
+
+- Numbers saved without a country code use the script property `DEFAULT_COUNTRY_CODE` (France, `33`, when unset):
+  the project works outside France.
+- Installation guide: what you need, order of the steps, script properties, running a function and granting
+  permissions in the Apps Script editor.
+
 ## v1.0.0 — 2026-12-04
 
 First release, validated on a real phone and Google account (full run, rollback, idempotent second run,

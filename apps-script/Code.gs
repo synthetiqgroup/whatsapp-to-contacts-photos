@@ -17,7 +17,9 @@ const MARKER_KEY = 'wa-contact-photo';
 // value are all silently ignored), so a cleared marker is overwritten with this value.
 const MARKER_CLEARED = 'none';
 const PERSON_FIELDS = 'phoneNumbers,photos,clientData';
-const DEFAULT_COUNTRY_CODE = '33';
+// Country code for numbers saved without one (0X…): script property DEFAULT_COUNTRY_CODE (digits, e.g. 44),
+// France when unset. Numbers Google already gives in international form are not affected.
+const FALLBACK_COUNTRY_CODE = '33';
 const RESOURCE_NAME_RE = /^people\/c\d+$/;
 const E164_RE = /^\+[1-9]\d{7,14}$/;
 const WA_PHOTO_ID_RE = /^[\w.-]{1,64}$/;
@@ -271,16 +273,26 @@ function phoneNumbers_(person) {
 }
 
 /**
- * E.164 or null. Google often provides canonicalForm; otherwise:
- * 00… → +…, 0X… → +33X…, 9 bare digits → +33…. Anything else is ambiguous and ignored.
+ * E.164 or null. Google often provides canonicalForm; otherwise, with country code CC:
+ * 00… → +…, 0X… → +CCX…, and in France only 9 bare digits → +33…. Anything else is ambiguous and ignored.
  */
-function normalizeNumber_(raw) {
+function normalizeNumber_(raw, countryCode) {
   if (!raw) return null;
+  const cc = countryCode || defaultCountryCode_();
   let s = String(raw).replace(/[^\d+]/g, '');
   if (s.indexOf('00') === 0) s = '+' + s.slice(2);
-  else if (s.indexOf('0') === 0) s = '+' + DEFAULT_COUNTRY_CODE + s.slice(1);
-  else if (/^\d{9}$/.test(s)) s = '+' + DEFAULT_COUNTRY_CODE + s;
+  else if (s.indexOf('0') === 0) s = '+' + cc + s.slice(1);
+  else if (cc === '33' && /^\d{9}$/.test(s)) s = '+' + cc + s;
   return E164_RE.test(s) ? s : null;
+}
+
+let countryCode_ = null; // read once per execution
+function defaultCountryCode_() {
+  if (countryCode_ === null) {
+    const v = PropertiesService.getScriptProperties().getProperty('DEFAULT_COUNTRY_CODE');
+    countryCode_ = /^[1-9]\d{0,2}$/.test(v || '') ? v : FALLBACK_COUNTRY_CODE;
+  }
+  return countryCode_;
 }
 
 /* ------------------------------------------------------------------ */

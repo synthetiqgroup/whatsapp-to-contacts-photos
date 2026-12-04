@@ -1,8 +1,8 @@
 # Design — whatsapp-to-contacts-photos
 
 Use a contact's WhatsApp profile photo as their photo in Google Contacts,
-when they have one and the contact has no photo assigned by me.
-Everything runs on my phone (Termux) and on my Google account (Apps Script):
+when they have one and the contact has no photo assigned by the owner.
+Everything runs on the owner's phone (Termux) and Google account (Apps Script):
 no third-party service, no dedicated app.
 
 ## Architecture
@@ -17,8 +17,8 @@ Android phone                                    Google account
 │  Termux:API                  │                 └────────────┬─────────────┘
 │   ├ termux-keystore (HW key) │                              │
 │   ├ termux-job-scheduler     │                 Google Contacts (sync)
-│   ├ termux-notification      │                              │
-│   └ termux-dialog (menu)     │◄─────────────────────────────┘
+│   └ termux-notification      │                              │
+│                              │◄─────────────────────────────┘
 └──────────────────────────────┘     photos stored locally by Android
 ```
 
@@ -51,11 +51,12 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 ## Business rules
 
 1. Contacts concerned: contacts of the **Google account** (not SIM or "device") that are **also** on WhatsApp
-   (matched by E.164-normalized number; numbers without a country code are read as French).
+   (matched by E.164-normalized number: Google's canonical form when it gives one; otherwise a number saved without a
+   country code gets the script property `DEFAULT_COUNTRY_CODE`, France by default).
 2. **Several numbers on WhatsApp**: the numbers are walked in the contact's order and the
    **first one that has a photo** wins. The source number is remembered; if it loses its photo and another one has
    a photo, the script switches.
-3. Contact with a photo **assigned by me** (photo of source CONTACT not set by the script) → never touched.
+3. Contact with a photo **assigned by the owner** (state `mine`) (photo of source CONTACT not set by the script) → never touched.
 4. **Google profile photo** (source PROFILE, shown without being assigned to the contact) → counts as "no photo":
    overwritten by the WhatsApp photo (more often up to date).
    The distinction does not depend on the marker: People API gives the source of each photo
@@ -71,7 +72,7 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
    or the source number changed.
 7. Contact with no WhatsApp photo (on no number, or photo hidden from me) → **nothing is done**;
    if a script photo is in place, **the last one is kept**.
-8. Photo set by the script, then deleted by me in Contacts → **the script sets it again**.
+8. Photo set by the script, then deleted by the owner in Contacts → **the script sets it again**.
 9. Resolution: full WhatsApp photo (~640 px), not the thumbnail.
    Android's Contacts app first shows a thumbnail and fetches the full resolution a little later
    (seen on 2026-12-04: a few seconds later, sharp photos).
@@ -96,7 +97,7 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 - Apps Script function `removeScriptPhotos`, run **by hand from the editor** (Run button):
   not exposed by the web app, no need for Termux or WhatsApp.
 - Removes **only the photos set by the script** (marker present and URL identical to the current photo),
-  then clears the markers. Photos set by me are never touched.
+  then clears the markers. Photos set by the owner are never touched.
   People API cannot delete a `clientData` entry (an empty list, an omitted field or an empty value are ignored):
   "clearing" the marker = giving it the value `none`, which is not a valid marker.
 - One failing contact does not stop the others (error written to the log).
@@ -180,10 +181,10 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 
 ## Interface
 
-- `photos` command in Termux → native menu (`termux-dialog`):
-  Run now · Show history · Last run · Pair WhatsApp again.
-- End-of-run notification (`termux-notification`) with the time, the number of photos,
-  and "Show history" / "Run again" buttons.
+- npm commands in `termux/` (`sync`, `history`, `schedule`, `pair`, `google-check`...), listed in INSTALL and
+  OPERATIONS; `termux/setup.sh` for install and update.
+- End-of-run notification (`termux-notification`) after a scheduled run: result, counts, warnings.
+- Not implemented (idea): a `photos` menu in Termux (`termux-dialog`) and notification buttons.
 
 ## Apps Script security
 

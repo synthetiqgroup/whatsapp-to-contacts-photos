@@ -123,7 +123,8 @@ Unlink the old device in WhatsApp, then pair again (`npm run pair -- +<your numb
 
 Code (new release): `sh ~/whatsapp-to-contacts-photos/termux/setup.sh update`. If the release changes
 `apps-script/`: on a computer, `npm run deploy -- "vX.Y.Z"`, and if `appsscript.json` asks for new permissions, run
-any function once in the editor to grant them.
+any function once in the editor to grant them right away
+([how](INSTALL.md#run-a-function-from-the-editor)).
 
 Termux packages: `pkg upgrade` (Node stays held); Node itself: [INSTALL § 2.2](INSTALL.md#22-packages).
 
