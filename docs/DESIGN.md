@@ -158,9 +158,8 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [ ] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
       aucune photo / photo de profil Google / photo assignée.
 - [ ] Nom d'appareil réellement affiché par WhatsApp.
-- [ ] Quotas People API en écriture depuis Apps Script.
+- [ ] Quotas People API en écriture depuis Apps Script (une suppression du retour arrière = 2 écritures : photo + marqueur).
 - [ ] `clientData` lisible et modifiable via le service People avancé d'Apps Script, et invisible dans l'appli Contacts.
-- [ ] Quota d'écriture People API réel (une suppression = 2 écritures : photo + marqueur).
 
 ## Structure prévue du dépôt
 
