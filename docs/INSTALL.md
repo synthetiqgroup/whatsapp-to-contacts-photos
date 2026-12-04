@@ -14,8 +14,15 @@
 4. Enregistrer. Le service avancé **People API** est activé par le manifeste
    (il apparaît sous **Services** dans la colonne de gauche).
 
-> Alternative en ligne de commande : [clasp](https://github.com/google/clasp) (`clasp create`, puis `clasp push`
-> depuis `apps-script/`). `.clasprc.json` (identifiants) ne doit jamais être versionné.
+> En ligne de commande avec [clasp](https://github.com/google/clasp) (utilisé pour ce projet) :
+> activer « Google Apps Script API » sur <https://script.google.com/home/usersettings>, puis depuis la racine du dépôt
+> `clasp login`, `clasp create --type standalone --title whatsapp-to-contacts-photos --rootDir apps-script`
+> (remettre ensuite `apps-script/appsscript.json` avec `git checkout`, clasp le remplace), puis `clasp push`.
+> `.clasp.json` et `~/.clasprc.json` ne sont pas versionnés.
+
+### Tests locaux
+
+`node --test apps-script/test/` : teste `Code.gs` contre un faux service People (aucun accès au compte).
 
 ### Valider (fonctions de `Diagnostics.gs`)
 

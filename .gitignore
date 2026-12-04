@@ -17,3 +17,6 @@ config.local.json
 
 # Système
 .DS_Store
+
+# clasp (identifiant du projet Apps Script)
+.clasp.json
