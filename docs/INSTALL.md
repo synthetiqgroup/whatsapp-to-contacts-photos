@@ -65,8 +65,9 @@ Ne pas mélanger avec le Play Store, GitHub ou IzzyOnDroid.
 
 2. Installer **Termux:API** depuis F-Droid : <https://f-droid.org/packages/com.termux.api/>.
 
-3. Réglages Android → Applis → **Termux** et **Termux:API** → Batterie → **Sans restriction**
-   (sinon Android peut couper le passage planifié). Autoriser les **notifications** pour Termux:API.
+3. Réglages Android → Applis → **Termux** et **Termux:API** → Batterie → **Sans restriction**, et autoriser
+   l'**activité en arrière-plan** si le téléphone propose ce réglage à part (sinon Android peut endormir Termux
+   pendant l'appairage ou couper le passage planifié). Autoriser les **notifications** pour Termux:API.
 
 ### 2.2 Paquets
 
@@ -209,12 +210,6 @@ Attendu : `ℹ fail 0`.
 
 #### Appairage (une seule fois)
 
-Empêcher Android d'endormir Termux pendant qu'on passe sur WhatsApp pour saisir le code :
-
-```bash
-termux-wake-lock
-```
-
 Remplacer le numéro par **son propre numéro WhatsApp**, au format international, sans le 0 initial :
 
 ```bash
@@ -229,13 +224,8 @@ Pour voir le détail des échanges en cas d'échec : `WCP_LOG_LEVEL=info npm run
    téléphone à la place** → saisir le code.
 4. Le script affiche `Paired as …`, attend 20 s la synchronisation initiale, enregistre la session chiffrée
    et se déconnecte (sans délier l'appareil).
-5. Libérer la mise en éveil :
 
-   ```bash
-   termux-wake-unlock
-   ```
-
-Noter le nom d'appareil affiché dans **Appareils connectés** (point à valider de `docs/DESIGN.md`).
+L'appareil apparaît dans **Appareils connectés** sous le nom **« Google Chrome (Ubuntu) »**.
 
 La session est stockée chiffrée dans `~/.local/share/whatsapp-to-contacts-photos/session.enc`
 (hors du dépôt, lisible par Termux uniquement).

@@ -96,7 +96,8 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 ## Session WhatsApp
 
 - **Permanente**, liée une fois par **code d'appairage** (pas de QR).
-- **Nom d'appareil précis**, reconnaissable dans « Appareils connectés » (vérifier l'affichage réel au premier appairage).
+- Nom d'appareil : « Google Chrome (Ubuntu) » (préréglage standard ; un nom personnalisé fait refuser le code d'appairage).
+  Le journal des passages permet de reconnaître cet appareil (heure de dernière activité).
 - Connexion ouverte **uniquement pendant le passage**, puis socket fermée **sans déconnexion du compte**
   → la « dernière activité » affichée par WhatsApp = heure du dernier passage.
 - Fichiers de session **chiffrés au repos** avec une clé issue du coffre matériel Android.
@@ -164,7 +165,8 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
       - `onWhatsApp(...numéros E.164)` pour la correspondance des numéros.
       - Nom affiché dans la demande d'appairage : `${browser[1]} (${browser[0]})`. Avec un nom personnalisé
         (« Termux Contact Photos »), WhatsApp a refusé le code (« Couldn't link device ») le 2026-12-04 ; essai avec le
-        préréglage standard de Baileys (`Browsers.ubuntu('Chrome')` → « Chrome (Ubuntu) »).
+        préréglage standard de Baileys (`Browsers.ubuntu('Chrome')`) : appairage réussi le 2026-12-04, appareil affiché
+        « Google Chrome (Ubuntu) » dans Appareils connectés.
 - [x] `termux-keystore` : EC (256/384/521) et RSA (2048/3072/4096), clés dans le matériel sécurisé, sans authentification
       utilisateur. `sign` lit stdin et écrit la signature brute (ECDSA : DER). Clés `wcp-sign` (EC P-256) et `wcp-session`
       (RSA 2048) créées le 2026-12-04 ; signatures vérifiées hors du téléphone avec la seule clé publique (x, y).
@@ -175,7 +177,7 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
       Stable sur quelques minutes le 2026-12-04 ; à revérifier après plusieurs jours (contact de test laissé en place).
 - [x] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
       `CONTACT:default` (initiale), `CONTACT` (assignée), `PROFILE` / `PROFILE:default` en plus. Validé le 2026-12-04 sur 124 contacts.
-- [ ] Nom d'appareil réellement affiché par WhatsApp.
+- [x] Nom d'appareil réellement affiché par WhatsApp : « Google Chrome (Ubuntu) » (nom personnalisé refusé à l'appairage).
 - [ ] Quotas People API en écriture depuis Apps Script (une suppression du retour arrière = 2 écritures : photo + marqueur).
 - [x] `clientData` lisible et modifiable via le service People avancé d'Apps Script, invisible dans Google Contacts web
       (fiche et formulaire de modification) et dans l'appli Contacts Android. Validé le 2026-12-04.

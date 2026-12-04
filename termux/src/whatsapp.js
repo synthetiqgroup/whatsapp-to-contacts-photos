@@ -5,7 +5,7 @@ import { isPaired } from './auth-state.js';
 
 // Device identity sent to WhatsApp. The pairing request shows `${browser[1]} (${browser[0]})`.
 // With a custom name ("Termux Contact Photos") WhatsApp rejected the pairing code on 2026-12-04
-// ("Couldn't link device", suspected cause), so the default is Baileys' standard Ubuntu/Chrome preset.
+// ("Couldn't link device"); the standard Ubuntu/Chrome preset pairs fine (shown as "Google Chrome (Ubuntu)").
 // WCP_BROWSER="Name,Chrome,1.0.0" overrides it, for experiments.
 export const BROWSER = process.env.WCP_BROWSER
   ? process.env.WCP_BROWSER.split(',').map((s) => s.trim())
