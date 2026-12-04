@@ -36,21 +36,54 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 
 ## Règles métier
 
-1. Contacts concernés : présents dans Google Contacts **et** sur WhatsApp
-   (correspondance par numéro normalisé E.164, région par défaut FR).
-2. Contact avec une photo **assignée par moi** (photo de source CONTACT non posée par le script) → on n'y touche jamais.
-3. Le script reconnaît ses propres photos (URL de la photo Google mémorisée après mise à jour).
-4. Détection des changements : identifiant de photo renvoyé par la requête de photo de profil WhatsApp
-   (Baileys le jette ; faire la requête brute pour le récupérer). Téléchargement et envoi seulement si l'identifiant a changé.
-5. Contact qui supprime sa photo WhatsApp → **on garde la dernière**.
-6. Photo posée par le script puis supprimée par moi dans Contacts → **le script la remet**.
-7. Résolution : photo WhatsApp complète (~640 px), pas la miniature.
-8. Seul le champ photo est modifié (jamais la fiche entière : anniversaires, notes, etc. intacts).
+1. Contacts concernés : contacts du **compte Google** (pas SIM ni « appareil ») présents **aussi** sur WhatsApp
+   (correspondance par numéro normalisé E.164, numéros sans indicatif lus comme FR).
+2. **Plusieurs numéros sur WhatsApp** : on parcourt les numéros dans l'ordre de la fiche et on retient
+   le **premier qui a une photo**. Le numéro source est mémorisé ; s'il perd sa photo et qu'un autre en a une, on bascule.
+3. Contact avec une photo **assignée par moi** (photo de source CONTACT non posée par le script) → on n'y touche jamais.
+4. **Photo de profil Google** (source PROFILE, affichée sans être assignée à la fiche) → comptée comme « pas de photo » :
+   on l'écrase par la photo WhatsApp (plus souvent à jour).
+5. Le script reconnaît ses propres photos grâce à un **marqueur invisible** dans la fiche Google
+   (`clientData`, clé `wa-contact-photo`, non affiché dans Contacts) : URL de la photo Google posée,
+   identifiant de la photo WhatsApp, numéro source. Photo actuelle ≠ URL du marqueur → c'est la mienne.
+   L'état vit dans le compte Google : il survit à une réinstallation de Termux ou à un changement de téléphone.
+   L'image elle-même n'est jamais modifiée (pas de filigrane ni de métadonnées ajoutées).
+6. Détection des changements : identifiant de photo renvoyé par la requête de photo de profil WhatsApp
+   (Baileys le jette ; faire la requête brute pour le récupérer). Téléchargement et envoi seulement si l'identifiant
+   ou le numéro source a changé.
+7. Contact sans photo WhatsApp (sur aucun numéro, ou photo masquée pour moi) → **on ne fait rien** ;
+   si une photo du script est en place, **on garde la dernière**.
+8. Photo posée par le script puis supprimée par moi dans Contacts → **le script la remet**.
+9. Résolution : photo WhatsApp complète (~640 px), pas la miniature.
+10. Seuls le champ photo et le marqueur `clientData` sont modifiés (jamais le reste de la fiche :
+    anniversaires, notes, etc. intacts).
+11. Même numéro sur deux fiches → les deux reçoivent la même photo.
+
+### Tableau des cas
+
+| Photo dans Contacts | Photo WhatsApp retenue | Action |
+|---|---|---|
+| Aucune ou photo de profil Google | Aucune | Rien |
+| Aucune ou photo de profil Google | Photo | Poser la photo + marqueur |
+| La mienne | Peu importe | Rien |
+| Celle du script | Aucune | Garder |
+| Celle du script | Même identifiant, même numéro | Rien |
+| Celle du script | Identifiant ou numéro changé | Mettre à jour |
+| Celle du script remplacée par la mienne | Peu importe | C'est la mienne → rien |
+
+## Retour arrière
+
+- Fonction Apps Script `removeAllPhotos`, lancée **à la main depuis l'éditeur** (bouton Exécuter) :
+  pas exposée par la web app, pas besoin de Termux ni de WhatsApp.
+- Supprime **toutes** les photos de contact, sans distinction (y compris celles posées par moi), et les marqueurs.
+- Irréversible, sauf via Google Contacts → Paramètres → « Annuler les modifications » (jusqu'à 30 jours).
 
 ## Planification
 
 - `termux-job-scheduler` lance une vérification **quotidienne** (persistée au redémarrage).
-- Le script ne travaille que si le dernier passage réussi date de **7 jours ou plus** (rattrape un jour manqué).
+- **Deux passages par semaine** : le script travaille le **lundi et le jeudi**, ou n'importe quel jour
+  si le dernier passage réussi date de **4 jours ou plus** (rattrape un jour manqué ; `termux-job-scheduler`
+  ne sait faire que des intervalles, d'où la vérification quotidienne).
 - Petite pause entre les requêtes WhatsApp et entre les écritures Google.
 
 ## Session WhatsApp
@@ -60,7 +93,7 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 - Connexion ouverte **uniquement pendant le passage**, puis socket fermée **sans déconnexion du compte**
   → la « dernière activité » affichée par WhatsApp = heure du dernier passage.
 - Fichiers de session **chiffrés au repos** avec une clé issue du coffre matériel Android.
-- Un appareil lié inutilisé ~30 jours est retiré par WhatsApp : le rythme hebdomadaire suffit à le garder.
+- Un appareil lié inutilisé ~30 jours est retiré par WhatsApp : deux passages par semaine suffisent à le garder.
 
 ## Journal
 
@@ -85,10 +118,21 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 - Chaque requête : horodatage + nonce + corps, signés. Rejet si signature invalide,
   horodatage hors fenêtre (~5 min) ou nonce déjà vu (CacheService).
 - API minimale :
-  - `list` → `resourceName`, numéros, état de la photo (par défaut / CONTACT + URL). Pas de noms ni autres champs.
-  - `setPhoto(resourceName, jpegBase64)` → `updateContactPhoto`, renvoie l'URL de la nouvelle photo.
+  - `list` → `resourceName`, numéros (dans l'ordre de la fiche), état de la photo (aucune / profil Google / CONTACT + URL),
+    marqueur `clientData` du script. Pas de noms ni autres champs.
+  - `setPhoto(resourceName, jpegBase64, waPhotoId, sourceNumber)` → `updateContactPhoto`, puis écriture du marqueur
+    (`updateContact`, `updatePersonFields=clientData`) ; renvoie l'URL de la nouvelle photo.
+  - Le retour arrière n'est **pas** exposé (éditeur uniquement).
 - Historique d'exécution Apps Script = trace des appels.
 - Copie de secours de ce qui doit l'être (URL de la web app, etc.) dans Bitwarden.
+
+## Risque pour le compte WhatsApp
+
+Baileys est un client non officiel : son usage est contraire aux conditions de WhatsApp, un bannissement est possible.
+Risque **accepté** vu le volume (deux passages par semaine, lecture seule, requêtes espacées, aucun message envoyé).
+Alternatives étudiées et écartées : API officielle (pas d'accès aux photos des autres), whatsapp-web.js (même risque,
+plus lourd), applis tierces (service tiers), automatisation de l'écran (fragile), cache local de WhatsApp
+(nécessite le root, téléphone non rooté).
 
 ## Modèle de menace (résumé)
 
@@ -109,6 +153,9 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
 - [ ] Nom d'appareil réellement affiché par WhatsApp.
 - [ ] Quotas People API en écriture depuis Apps Script.
+- [ ] `clientData` lisible et modifiable via le service People avancé d'Apps Script, et invisible dans l'appli Contacts.
+- [ ] Distinguer photo de profil Google (source PROFILE) et photo assignée (source CONTACT) dans la réponse People API.
+- [ ] `deleteContactPhoto` pour le retour arrière (quota, durée d'exécution Apps Script ~6 min → traiter par lots).
 
 ## Structure prévue du dépôt
 
