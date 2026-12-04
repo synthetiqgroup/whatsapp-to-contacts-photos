@@ -47,4 +47,93 @@ posées par le script et efface les marqueurs. Si le journal indique « remainin
 
 ## 2. Termux (téléphone)
 
-À venir.
+Toutes les commandes se tapent dans Termux, une par une, dans l'ordre. Le résultat attendu est indiqué sous chacune.
+
+### 2.1 Applis (F-Droid uniquement)
+
+Termux et Termux:API doivent venir **de la même source** (même signature) : F-Droid, dépôt principal.
+Ne pas mélanger avec le Play Store, GitHub ou IzzyOnDroid.
+
+1. Vérifier la source de Termux :
+
+   ```bash
+   termux-info | grep TERMUX_APK_RELEASE
+   ```
+
+   Attendu : `TERMUX_APK_RELEASE=F_DROID`. Sinon : désinstaller Termux et le réinstaller depuis F-Droid
+   (<https://f-droid.org/packages/com.termux/>).
+
+2. Installer **Termux:API** depuis F-Droid : <https://f-droid.org/packages/com.termux.api/>.
+
+3. Réglages Android → Applis → **Termux** et **Termux:API** → Batterie → **Sans restriction**
+   (sinon Android peut couper le passage planifié). Autoriser les **notifications** pour Termux:API.
+
+### 2.2 Paquets
+
+```bash
+pkg update && pkg upgrade -y
+```
+
+Si une question porte sur un fichier de configuration (`*** ... (Y/I/N/O/D/Z) [default=N] ?`), répondre `N`.
+
+```bash
+pkg install -y nodejs-lts git openssh termux-api
+```
+
+Vérifications :
+
+```bash
+node --version
+```
+
+Attendu : `v` suivi de la version LTS (noter le numéro majeur : le Mac de développement doit utiliser le même).
+
+```bash
+termux-battery-status
+```
+
+Attendu : un JSON (`{"health": ..., "percentage": ...}`). Si la commande reste bloquée, Termux:API n'est pas
+installé depuis la même source que Termux, ou l'appli Termux:API n'a jamais été ouverte.
+
+```bash
+termux-keystore list
+```
+
+Attendu : `[]` (aucune clé pour l'instant) ou la liste des clés existantes.
+
+### 2.3 Accès au dépôt (clé de déploiement en lecture seule)
+
+Le dépôt est privé. Le téléphone y accède avec une **clé de déploiement** : une clé SSH qui ne donne accès
+qu'à ce dépôt, en lecture seule. Aucun compte GitHub n'est connecté sur le téléphone.
+
+```bash
+ssh-keygen -t ed25519 -C "termux-whatsapp-to-contacts-photos" -f ~/.ssh/id_ed25519 -N ""
+```
+
+```bash
+cat ~/.ssh/id_ed25519.pub
+```
+
+Attendu : une ligne `ssh-ed25519 AAAA... termux-whatsapp-to-contacts-photos`. C'est la clé **publique**
+(sans danger à copier). L'ajouter au dépôt, depuis un ordinateur connecté à GitHub :
+
+```bash
+gh repo deploy-key add cle.pub --repo michael-rx/whatsapp-to-contacts-photos --title "Termux phone"
+```
+
+(`cle.pub` = un fichier contenant la ligne copiée ; sans `--allow-write`, la clé est en lecture seule.)
+
+Puis, sur le téléphone :
+
+```bash
+git clone git@github.com:michael-rx/whatsapp-to-contacts-photos.git ~/whatsapp-to-contacts-photos
+```
+
+À la première connexion, SSH demande de confirmer l'empreinte de GitHub. Vérifier qu'elle vaut
+`SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` (empreinte ED25519 publiée par GitHub), puis taper `yes`.
+
+Mettre à jour plus tard :
+
+```bash
+git -C ~/whatsapp-to-contacts-photos pull
+```
