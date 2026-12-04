@@ -54,7 +54,7 @@ export async function acquireLock(dir = dataDir(), { boot = currentBoot } = {}) 
       if (err.code !== 'EEXIST') throw err;
       const lock = parseLock(await readFile(path, 'utf8').catch(() => ''));
       if (lock.pid && isAlive(lock.pid) && sameBoot(lock.boot, thisBoot)) {
-        throw new Error(`Another run is in progress (pid ${lock.pid})`);
+        throw new Error(`Another run is in progress (pid ${lock.pid})`, { cause: err });
       }
       await rm(path, { force: true }); // stale lock
     }

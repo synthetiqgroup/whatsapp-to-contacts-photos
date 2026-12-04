@@ -14,7 +14,7 @@ export async function readConfig(path = configPath()) {
     return JSON.parse(await readFile(path, 'utf8'));
   } catch (err) {
     if (err.code === 'ENOENT') return {};
-    throw new Error(`Cannot read ${path}: ${err.message}`);
+    throw new Error(`Cannot read ${path}: ${err.message}`, { cause: err });
   }
 }
 

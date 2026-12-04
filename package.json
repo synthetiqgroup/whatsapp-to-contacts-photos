@@ -1,0 +1,23 @@
+{
+  "name": "whatsapp-to-contacts-photos",
+  "private": true,
+  "description": "Development tooling (Mac and CI). The phone uses termux/package.json only.",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "test": "node --test 'apps-script/test/*.test.mjs' && npm --prefix termux test",
+    "lint": "eslint .",
+    "check-secrets": "node scripts/check-secrets.mjs",
+    "check": "npm run lint && npm run check-secrets && npm test",
+    "deploy": "node scripts/deploy.mjs",
+    "hooks": "git config core.hooksPath .githooks"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@google/clasp": "3.4.1",
+    "eslint": "10.16.0",
+    "globals": "17.15.0"
+  }
+}

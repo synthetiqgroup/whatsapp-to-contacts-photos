@@ -52,7 +52,7 @@ function verifyRequest_(body, now) {
   try {
     envelope = JSON.parse(body);
   } catch (err) {
-    throw new Error('body is not JSON');
+    throw new Error('body is not JSON', { cause: err });
   }
   if (!envelope || typeof envelope.msg !== 'string' || typeof envelope.sig !== 'string') {
     throw new Error('missing msg or sig');

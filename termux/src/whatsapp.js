@@ -74,7 +74,7 @@ export async function connect(auth, logger) {
       const code = disconnectCode(err);
       if (code === DisconnectReason.restartRequired && restarts < MAX_RESTARTS) continue;
       if (code === DisconnectReason.loggedOut) {
-        throw new Error('WhatsApp session revoked (device unlinked): run `npm run pair` again');
+        throw new Error('WhatsApp session revoked (device unlinked): run `npm run pair` again', { cause: err });
       }
       throw err;
     }
