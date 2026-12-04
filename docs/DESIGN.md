@@ -28,7 +28,7 @@ Android phone                                    Google account
 |---|---|---|
 | Termux (`com.termux`) | F-Droid (main repository) | 0.118.3 (1002) |
 | Termux:API (`com.termux.api`) | F-Droid (main repository) | 0.53.0 (1002) |
-| Termux packages | `pkg install nodejs-lts git openssh termux-api` | Node 24.23 (Termux, 2026-12-04); dev Mac aligned on `node@24` (Homebrew) |
+| Termux packages | `pkg install nodejs-lts git termux-api` | Node 24.23 (Termux, 2026-12-04); dev Mac aligned on `node@24` (Homebrew) |
 | Baileys | npm `baileys` (without optional dependencies: `legacy-peer-deps`) | 7.0.2 |
 
 Version policy — the application environment is pinned, the apps are not:
@@ -39,6 +39,7 @@ Version policy — the application environment is pinned, the apps are not:
   `apt-mark hold nodejs-lts`, Homebrew `node@24` on the dev Mac. Upgrades are deliberate (procedure in INSTALL § 2.2).
   If it changes anyway, the run goes on with a warning (log, history, notification).
 - **People API**: `v1`, fixed by the Apps Script manifest.
+- **Development tools** (root `package.json`, not used on the phone): ESLint, clasp, pinned like the rest.
 - Every history entry records the Node and Baileys versions used.
 - Not pinned, on purpose: the Termux and Termux:API apps (F-Droid), the Apps Script runtime (Google), and WhatsApp's
   servers. A WhatsApp protocol change can break Baileys whatever its version: the run then fails visibly
@@ -144,6 +145,39 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
   last run in the history = session used by someone else → revoke.
 - No automatic check of the number of linked devices (deemed unnecessary).
 
+## Monitoring (dead man's switch)
+
+- A run that stops silently (phone off or lost, job cancelled by a force stop, Termux removed, WhatsApp session
+  revoked) would otherwise go unnoticed: notifications only show runs that happen.
+- Every real run (not `--dry-run`) ends with a best-effort `reportRun` call to the web app: `ok` (the run went to the
+  end, even with a few failed photos), counts, error. Stored in script properties (`LAST_RUN`, `LAST_OK_AT`).
+- `apps-script/Heartbeat.gs`: a daily time-driven trigger (`checkHeartbeat`) e-mails the account owner
+  (`MailApp`, to the account itself) when the last successful run is older than 7 days
+  (`HEARTBEAT_MAX_AGE_DAYS`), then every 3 days while it lasts. 7 days = two missed runs, well before WhatsApp
+  unlinks an unused device (~30 days). Before any report, the delay counts from the trigger installation.
+- Extra permissions: `script.send_mail`, `script.scriptapp` (triggers), `userinfo.email` (owner address).
+- Rejected: a bulk-write guard (stop if a run would change many photos at once): the stakes (contact photos, with
+  a rollback) do not justify it.
+
+## Releases and quality
+
+- The phone runs a **release**, a `vX.Y.Z` tag described in `CHANGELOG.md`, never the tip of `main`.
+  `termux/setup.sh` installs from scratch or updates to the latest tag; it is idempotent.
+- CI (GitHub Actions, `.github/workflows/ci.yml`) on every push: ESLint, private data check, all tests,
+  shellcheck, gitleaks over the whole history. Actions pinned by commit SHA, gitleaks by version and checksum.
+- `npm run deploy` (root, development only): tests, `clasp push`, new version, the single web app deployment moved
+  to it (same URL). Deployment ids are never printed. clasp is pinned in the root `package.json`.
+
+## Public repository and private data
+
+- The repository is public (organization `synthetiqgroup`). Nothing in it is personal: no web app URL, no phone
+  number (examples use fictitious ones), no e-mail address other than GitHub noreply ones, no key, no contact name
+  (names only appear in the Apps Script execution log of the account).
+- Three layers stop a leak: the pre-commit hook (`.githooks/pre-commit`: `scripts/check-secrets.mjs`, then gitleaks
+  with `.gitleaks.toml`), the CI (same checks, whole history), GitHub secret scanning with push protection.
+- Commits are authored with the GitHub noreply address (history rewritten once before going public).
+- The phone clones over HTTPS: no deploy key, no GitHub credential on the phone.
+
 ## Interface
 
 - `photos` command in Termux → native menu (`termux-dialog`):
@@ -174,7 +208,7 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
     one failing contact does not stop the others. This is what the run uses.
   - Rollback is **not** exposed (editor only).
 - Apps Script execution history = trace of the calls.
-- Backup of what needs one (web app URL, etc.) in Bitwarden.
+- Backup of what needs one (web app URL, etc.) in a password manager.
 
 ## Risk for the WhatsApp account
 
@@ -244,10 +278,14 @@ An attacker able to steal the session from the phone already has far more seriou
 ## Repository layout
 
 ```
-termux/        Node project (Baileys, signing, encryption, run, scheduling)
-apps-script/   Code.gs (People API), WebApp.gs + P256.gs (signed web app), Diagnostics.gs (validation),
-               appsscript.json (People service, web app settings), test/ (Node tests)
-docs/          design, installation
+termux/        Node project (Baileys, signing, encryption, run, scheduling), setup.sh (install / update)
+apps-script/   Code.gs (People API), WebApp.gs + P256.gs (signed web app), Heartbeat.gs (alert e-mail),
+               Diagnostics.gs (validation), appsscript.json (People service, permissions, web app settings),
+               test/ (Node tests)
+scripts/       check-secrets.mjs (private data check), deploy.mjs (Apps Script deployment)
+.githooks/     pre-commit hook
+.github/       CI
+docs/          design, installation, operations
 ```
 
 Never in the repository: WhatsApp session, run history, local state, web app URL, keys.

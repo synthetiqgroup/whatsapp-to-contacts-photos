@@ -1,0 +1,15 @@
+# gitleaks: default rules plus this project's own (used by the pre-commit hook and CI).
+title = "whatsapp-to-contacts-photos"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "apps-script-web-app-url"
+description = "Apps Script web app URL (keep it out of the repository)"
+regex = '''script\.google\.com/macros/s/AKfycb[A-Za-z0-9_-]{30,}/exec'''
+
+[[rules]]
+id = "whatsapp-credentials"
+description = "Serialized WhatsApp (Baileys) credentials"
+regex = '''"(noiseKey|signedIdentityKey|advSecretKey|signedPreKey)"\s*:'''

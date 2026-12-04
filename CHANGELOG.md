@@ -1,0 +1,24 @@
+# Changelog
+
+Releases are `vX.Y.Z` tags; the phone runs the latest one (`sh termux/setup.sh update`).
+A release that changes `apps-script/` also needs `npm run deploy` (see docs/OPERATIONS.md, "Update").
+
+## v1.0.0 — 2026-12-04
+
+First release, validated on a real phone and Google account (full run, rollback, idempotent second run,
+scheduled runs with Termux closed and after a reboot, recovery after an interrupted run).
+
+- WhatsApp profile photos set in Google Contacts for contacts without a photo of yours; your own photos are never
+  touched; a Google profile photo counts as no photo. Photos set by the script carry an invisible marker.
+- Rollback from the Apps Script editor (`removeScriptPhotos`): removes only the script's photos.
+- Signed Apps Script web app (ECDSA P-256 key in the Android hardware keystore), nonce and time window checks.
+- WhatsApp session and run history encrypted with a key derived from the keystore.
+- Scheduled run every 3 days (`termux-job-scheduler`), notification after each run, encrypted history,
+  `npm run schedule -- status` with the estimated next run.
+- Alert e-mail when no run has succeeded for 7 days (`apps-script/Heartbeat.gs`). Needs `installHeartbeatTrigger`
+  once in the editor.
+- `termux/setup.sh`: install from scratch or update to the latest release, idempotent.
+- `npm run deploy`: Apps Script deployment keeping the web app URL.
+- Node 24 pinned (engines, `engine-strict`, `apt-mark hold`); npm dependencies pinned by the lock files.
+- CI: ESLint, private data check, tests, shellcheck, gitleaks. Pre-commit hook with the same checks.
+- Documentation: design, installation, operations runbook. MIT license.

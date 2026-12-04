@@ -1,5 +1,9 @@
 # Installation — whatsapp-to-contacts-photos
 
+Two parts: an Apps Script project in the Google account that holds the contacts (§ 1), then the phone (§ 2).
+On a new phone, § 2.0 does the whole phone part with one script; §§ 2.1 to 2.8 describe each step it takes.
+Day-to-day operations and incidents: [OPERATIONS.md](OPERATIONS.md).
+
 ## 1. Apps Script (Google account)
 
 ### Create the project
@@ -10,7 +14,8 @@
 3. In the editor, recreate the files of `apps-script/` by copying their content:
    - `appsscript.json` (replaces the existing content);
    - `Code.gs` (replaces the default `Code.gs`);
-   - `Diagnostics.gs`, `P256.gs`, `WebApp.gs` (**+** button → Script, named `Diagnostics`, `P256`, `WebApp`).
+   - `Diagnostics.gs`, `Heartbeat.gs`, `P256.gs`, `WebApp.gs` (**+** button → Script, named `Diagnostics`,
+     `Heartbeat`, `P256`, `WebApp`).
 4. Save. The **People API** advanced service is enabled by the manifest
    (it shows under **Services** in the left column).
 
@@ -52,7 +57,14 @@ Deployed "execute as me", access "anyone" (settings fixed by `appsscript.json`).
 Google does not authenticate the caller: every request must be signed by the phone's `wcp-sign` key,
 otherwise the answer is `{"ok":false,"error":"unauthorized"}`.
 
-**Deployment** — with clasp, from the repository root:
+**Deployment** — once the web app exists, every update is one command from the repository root
+(tests, push, new version, web app moved to it, same URL; uses the clasp pinned in `package.json`):
+
+```bash
+npm run deploy -- "what changed"
+```
+
+First deployment, by hand with clasp:
 
 ```bash
 clasp push --force
@@ -68,8 +80,8 @@ First deployment (replace `N` with the version number shown):
 clasp create-deployment -V N -d "description"
 ```
 
-Later updates: same URL, by reusing the deployment id (`clasp list-deployments`,
-the line that is **not** `@HEAD`):
+Later updates by hand (what `npm run deploy` does): same URL, by reusing the deployment id
+(`clasp list-deployments`, the line that is **not** `@HEAD`):
 
 ```bash
 clasp update-deployment DEPLOYMENT_ID -V N -d "description"
@@ -80,7 +92,7 @@ Without clasp: **Deploy** → **New deployment** → type **Web app**, **Execute
 **Version: New version**.
 
 Web app URL: `https://script.google.com/macros/s/DEPLOYMENT_ID/exec`. It **never** goes into the
-repository: it is entered on the phone (§ 2.6) and a copy is kept in Bitwarden.
+repository: it is entered on the phone (§ 2.6); keep a copy in your password manager.
 
 > The Apps Script parser rejects BigInt literals (`1n`): `P256.gs` uses `BigInt(1)`.
 
@@ -100,6 +112,19 @@ Quick check from any computer (must answer `unauthorized`, since the request is 
 curl -sL https://script.google.com/macros/s/DEPLOYMENT_ID/exec
 ```
 
+### Alert e-mail when runs stop (dead man's switch)
+
+Every real run of the phone reports its result to the web app (`reportRun`). A daily check e-mails the
+account owner when no run has gone to the end for 7 days (phone off or lost, job cancelled, WhatsApp
+session revoked...), then every 3 days while it lasts. In the editor, run once:
+
+1. `installHeartbeatTrigger` — creates the daily trigger (around 9:00). Google asks for two more
+   permissions: send e-mail as you, manage triggers.
+2. `testHeartbeatMail` — sends a test e-mail and lists the triggers (expected: `checkHeartbeat`).
+
+The delay can be changed with the script property `HEARTBEAT_MAX_AGE_DAYS` (default `7`).
+`removeHeartbeatTrigger` stops the checks.
+
 ### Rollback
 
 Function `removeScriptPhotos` in `Code.gs`, run from the editor. It removes only the photos
@@ -109,7 +134,29 @@ stops without doing anything ("A phone run is using the web app"); run it again 
 
 ## 2. Termux (phone)
 
-All commands are typed in Termux, one at a time, in order. The expected result is given under each one.
+### 2.0 Quick install (one script)
+
+Prerequisites: § 1 done; Termux and Termux:API installed from F-Droid (§ 2.1); the web app URL at hand.
+In Termux:
+
+```bash
+pkg install -y git && git clone https://github.com/synthetiqgroup/whatsapp-to-contacts-photos.git ~/whatsapp-to-contacts-photos && sh ~/whatsapp-to-contacts-photos/termux/setup.sh
+```
+
+`termux/setup.sh` moves to the latest release (`vX.Y.Z` tag), upgrades the packages, installs and holds Node,
+checks Termux:API, creates the keystore keys, installs the dependencies and runs the tests, prints the public key
+for `SIGNING_PUBLIC_KEY` and asks for the web app URL, checks the web app, pairs WhatsApp (asks for your number),
+makes a dry run and offers to schedule a run every 3 days. It stops at the first problem with what to do; run it
+again once fixed: the steps already done are skipped.
+
+Update to the latest release later (code, dependencies, tests, check; the schedule and the data are kept):
+
+```bash
+sh ~/whatsapp-to-contacts-photos/termux/setup.sh update
+```
+
+The sections below describe each step by hand. All commands are typed in Termux, one at a time, in order.
+The expected result is given under each one.
 
 ### 2.1 Apps (F-Droid only)
 
@@ -140,7 +187,7 @@ pkg update && pkg upgrade -y
 If a question is about a configuration file (`*** ... (Y/I/N/O/D/Z) [default=N] ?`), answer `N`.
 
 ```bash
-pkg install -y nodejs-lts git openssh termux-api
+pkg install -y nodejs-lts git termux-api
 ```
 
 Checks:
@@ -188,42 +235,23 @@ termux-keystore list
 
 Expected: `[]` (no key yet) or the list of existing keys.
 
-### 2.3 Repository access (read-only deploy key)
+### 2.3 Code
 
-The repository is private. The phone accesses it with a **deploy key**: an SSH key that only gives access
-to this repository, read-only. No GitHub account is signed in on the phone.
-
-```bash
-ssh-keygen -t ed25519 -C "termux-whatsapp-to-contacts-photos" -f ~/.ssh/id_ed25519 -N ""
-```
+The repository is public: no GitHub account or key on the phone.
 
 ```bash
-cat ~/.ssh/id_ed25519.pub
+git clone https://github.com/synthetiqgroup/whatsapp-to-contacts-photos.git ~/whatsapp-to-contacts-photos
 ```
 
-Expected: one line `ssh-ed25519 AAAA... termux-whatsapp-to-contacts-photos`. This is the **public** key
-(safe to copy). Add it to the repository, from a computer signed in to GitHub:
+The phone runs a **release** (tag `vX.Y.Z`, listed in [CHANGELOG.md](../CHANGELOG.md)), not the latest commit:
 
 ```bash
-gh repo deploy-key add key.pub --repo michael-rx/whatsapp-to-contacts-photos --title "Termux phone"
+cd ~/whatsapp-to-contacts-photos && git fetch --tags && git checkout "$(git tag -l 'v*' --sort=-v:refname | head -n 1)"
 ```
 
-(`key.pub` = a file containing the copied line; without `--allow-write`, the key is read-only.)
-
-Then, on the phone:
-
-```bash
-git clone git@github.com:michael-rx/whatsapp-to-contacts-photos.git ~/whatsapp-to-contacts-photos
-```
-
-On the first connection, SSH asks to confirm GitHub's fingerprint. Check that it is
-`SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` (ED25519 fingerprint published by GitHub), then type `yes`.
-
-Update later:
-
-```bash
-git -C ~/whatsapp-to-contacts-photos pull
-```
+Update later: `sh termux/setup.sh update` (§ 2.0) does the same, then `npm ci` and the tests.
+The data directory (`~/.local/share/whatsapp-to-contacts-photos`) is outside the repository: deleting and
+cloning the repository again loses nothing.
 
 ### 2.4 Android keystore keys (`termux-keystore`)
 
@@ -299,10 +327,10 @@ Expected: `ℹ fail 0`.
 Replace the number with **your own WhatsApp number**, in international format, without the leading 0:
 
 ```bash
-npm run pair -- +33612345678
+npm run pair -- +447700900123
 ```
 
-To see the details of the exchange if it fails: `WCP_LOG_LEVEL=info npm run pair -- +33612345678`.
+To see the details of the exchange if it fails: `WCP_LOG_LEVEL=info npm run pair -- +447700900123`.
 
 1. The script derives the encryption key from the keystore (`wcp-session`) and checks that it is stable.
 2. It prints an 8-character **pairing code** (also sent as a notification).
@@ -320,7 +348,7 @@ The session is stored encrypted in `~/.local/share/whatsapp-to-contacts-photos/s
 With one or more numbers of contacts who have a WhatsApp photo:
 
 ```bash
-npm run probe -- +33611111111 +33622222222
+npm run probe -- +447700900456 +447700900789
 ```
 
 For each number: presence on WhatsApp, photo id and URL path (twice, to check
@@ -432,3 +460,26 @@ rm ~/.local/share/whatsapp-to-contacts-photos/run.lock
 ```
 
 (A lock left by a reboot during a run is detected and ignored automatically.)
+
+## 3. Development (computer)
+
+Node 24 (`engines` and `engine-strict`, as on the phone). From the repository root:
+
+```bash
+npm ci && npm ci --prefix termux && npm run hooks
+```
+
+`npm run hooks` enables `.githooks/pre-commit`: every commit is refused if a staged file looks like it holds
+private data (`scripts/check-secrets.mjs`: web app URL, real phone numbers, e-mail addresses, keys, WhatsApp
+credentials, local data files), then scanned by [gitleaks](https://github.com/gitleaks/gitleaks) when it is
+installed (`brew install gitleaks`).
+
+```bash
+npm run check
+```
+
+Lint, private data check and all the tests: the same as the CI (`.github/workflows/ci.yml`), which also runs
+shellcheck and gitleaks on the whole history.
+
+Release: add a section to `CHANGELOG.md`, commit, then tag and push the tag (`git tag v1.2.0 && git push origin v1.2.0`).
+Phones move to it with `sh termux/setup.sh update`. A change in `apps-script/` also needs `npm run deploy`.

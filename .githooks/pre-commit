@@ -1,0 +1,7 @@
+#!/bin/sh
+# Enabled with: git config core.hooksPath .githooks
+# Refuses commits that look like they hold private data (see scripts/check-secrets.mjs).
+node scripts/check-secrets.mjs --staged || exit 1
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --staged --no-banner --redact --config .gitleaks.toml . || exit 1
+fi
