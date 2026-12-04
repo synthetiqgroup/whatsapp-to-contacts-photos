@@ -222,3 +222,17 @@ test('history: encrypted, appended, formatted', async () => {
   assert.match(formatEntry(entries[1]), /simulation: 9 to write/);
   await assert.rejects(readHistory(Buffer.alloc(32, 4), path), /wrong key or corrupted/);
 });
+
+test('runtime: versions recorded, warning only when Node is not the expected major', async () => {
+  const { EXPECTED_NODE_MAJOR, nodeVersionWarning, runtimeVersions } = await import('../src/runtime.js');
+  const pkg = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.engines.node, `>=${EXPECTED_NODE_MAJOR} <${EXPECTED_NODE_MAJOR + 1}`, 'engines in line with the check');
+  assert.equal(runtimeVersions().baileys, pkg.dependencies.baileys);
+  assert.equal(nodeVersionWarning(`${EXPECTED_NODE_MAJOR}.23.9`), null);
+  assert.match(nodeVersionWarning('26.1.0'), /Node 26\.1\.0 instead of 24\.x/);
+  const line = formatEntry({
+    start: '2026-12-05T10:00:00.000Z', end: '2026-12-05T10:00:10.000Z', trigger: 'scheduled', mode: 'run',
+    ok: true, counts: {}, warning: nodeVersionWarning('26.1.0'),
+  });
+  assert.match(line, /OK .* — WARNING: Node 26\.1\.0/);
+});

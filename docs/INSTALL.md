@@ -151,6 +151,30 @@ node --version
 
 Expected: `v` followed by the LTS version (note the major number: the development Mac must use the same one).
 
+Hold Node at this version, so that a later `pkg upgrade` never changes it behind our back:
+
+```bash
+apt-mark hold nodejs-lts
+```
+
+Expected: `nodejs-lts set on hold.` Check with `apt-mark showhold`. `pkg upgrade` then upgrades everything except
+Node (it lists `nodejs-lts` as "kept back"). The project expects Node **24** (`engines` in `termux/package.json`,
+`EXPECTED_NODE_MAJOR` in `termux/src/runtime.js`); `npm ci` refuses another major version (`engine-strict`).
+
+Upgrading Node on purpose, later:
+
+```bash
+apt-mark unhold nodejs-lts && pkg upgrade -y nodejs-lts
+```
+
+```bash
+cd ~/whatsapp-to-contacts-photos/termux && npm ci && npm test && npm run sync -- --dry-run
+```
+
+then hold it again (`apt-mark hold nodejs-lts`). For a new **major** version, also update `engines`,
+`EXPECTED_NODE_MAJOR` and the development Mac (`node@<major>` with Homebrew) in the repository first.
+If Node changes anyway, runs go on but every log line, history entry and notification carries a warning.
+
 ```bash
 termux-battery-status
 ```

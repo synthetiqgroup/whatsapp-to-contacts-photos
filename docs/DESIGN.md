@@ -31,6 +31,19 @@ Android phone                                    Google account
 | Termux packages | `pkg install nodejs-lts git openssh termux-api` | Node 24.23 (Termux, 2026-12-04); dev Mac aligned on `node@24` (Homebrew) |
 | Baileys | npm `baileys` (without optional dependencies: `legacy-peer-deps`) | 7.0.2 |
 
+Version policy — the application environment is pinned, the apps are not:
+
+- **npm dependencies**: exact versions (`save-exact`), whole tree pinned by `package-lock.json`, installed with
+  `npm ci`.
+- **Node**: major version 24 required (`engines: ">=24 <25"`, `engine-strict`); held on the phone with
+  `apt-mark hold nodejs-lts`, Homebrew `node@24` on the dev Mac. Upgrades are deliberate (procedure in INSTALL § 2.2).
+  If it changes anyway, the run goes on with a warning (log, history, notification).
+- **People API**: `v1`, fixed by the Apps Script manifest.
+- Every history entry records the Node and Baileys versions used.
+- Not pinned, on purpose: the Termux and Termux:API apps (F-Droid), the Apps Script runtime (Google), and WhatsApp's
+  servers. A WhatsApp protocol change can break Baileys whatever its version: the run then fails visibly
+  (ERROR in the notification and the history) and Baileys is upgraded on purpose.
+
 Do not mix sources (Play Store, GitHub, IzzyOnDroid): same `sharedUserId`.
 Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 

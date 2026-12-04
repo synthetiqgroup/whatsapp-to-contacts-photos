@@ -12,6 +12,7 @@ import { webAppUrl } from '../src/config.js';
 import { deriveSessionKey } from '../src/crypto.js';
 import { callWebApp } from '../src/google.js';
 import { appendHistory, formatEntry } from '../src/history.js';
+import { nodeVersionWarning, runtimeVersions } from '../src/runtime.js';
 import { acquireLock, ensureDataDir } from '../src/storage.js';
 import { downloadPhoto, runSync } from '../src/sync.js';
 import { close, connect, createLogger, fetchProfilePhoto, lookupNumbers } from '../src/whatsapp.js';
@@ -35,7 +36,13 @@ const entry = {
   trigger: opts.scheduled ? 'scheduled' : 'manual',
   mode: opts['dry-run'] ? 'dry-run' : 'run',
   limit: limit === Infinity ? null : limit,
+  versions: runtimeVersions(),
 };
+const versionWarning = nodeVersionWarning();
+if (versionWarning) {
+  entry.warning = versionWarning;
+  log(`Warning: ${versionWarning}`);
+}
 
 let key;
 let release;
