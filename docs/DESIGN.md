@@ -76,7 +76,7 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 
 ## Retour arrière
 
-- Fonction Apps Script `removeAllPhotos`, lancée **à la main depuis l'éditeur** (bouton Exécuter) :
+- Fonction Apps Script `removeScriptPhotos`, lancée **à la main depuis l'éditeur** (bouton Exécuter) :
   pas exposée par la web app, pas besoin de Termux ni de WhatsApp.
 - Supprime **uniquement les photos posées par le script** (marqueur présent et URL identique à la photo actuelle),
   puis efface les marqueurs. Les photos posées par moi ne sont jamais touchées.
@@ -165,7 +165,7 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 
 ```
 termux/        projet Node (Baileys, signature, chiffrement, menu, planification)
-apps-script/   Code.gs, appsscript.json (service People activé)
+apps-script/   Code.gs (People API), Diagnostics.gs (validation), appsscript.json (service People activé)
 docs/          conception, installation
 ```
 

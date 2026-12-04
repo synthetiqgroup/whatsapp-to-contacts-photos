@@ -5,8 +5,9 @@ et que je ne leur ai pas assigné de photo. Tourne sur mon téléphone (Termux) 
 Google (Apps Script), sans service tiers.
 
 - Conception et décisions : [docs/DESIGN.md](docs/DESIGN.md)
-- Installation : à venir (`docs/INSTALL.md`)
+- Installation : [docs/INSTALL.md](docs/INSTALL.md)
 
 ## État
 
-Conception validée, implémentation à faire.
+- Apps Script : logique People API écrite (`apps-script/`), à valider sur le compte avec `Diagnostics.gs`.
+- Termux : à faire.
