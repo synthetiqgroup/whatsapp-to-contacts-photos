@@ -1,226 +1,234 @@
-# Conception — whatsapp-to-contacts-photos
+# Design — whatsapp-to-contacts-photos
 
-Utiliser la photo de profil WhatsApp d'un contact comme photo dans Google Contacts,
-quand il en a une et que le contact n'a pas de photo assignée par moi.
-Tout tourne sur mon téléphone (Termux) et sur mon compte Google (Apps Script) :
-aucun service tiers, aucune appli dédiée.
+Use a contact's WhatsApp profile photo as their photo in Google Contacts,
+when they have one and the contact has no photo assigned by me.
+Everything runs on my phone (Termux) and on my Google account (Apps Script):
+no third-party service, no dedicated app.
 
 ## Architecture
 
 ```
-Téléphone Android                                Compte Google
+Android phone                                    Google account
 ┌──────────────────────────────┐                 ┌──────────────────────────┐
-│ Termux                       │   HTTPS signé   │ Apps Script (web app)    │
-│  Node + Baileys ─────────────┼────────────────►│  service People avancé   │
-│   │  (appareil lié WhatsApp) │                 │   ├ liste des numéros    │
-│   │                          │                 │   └ mise à jour photo    │
+│ Termux                       │  signed HTTPS   │ Apps Script (web app)    │
+│  Node + Baileys ─────────────┼────────────────►│  People advanced service │
+│   │  (WhatsApp linked device)│                 │   ├ list of numbers      │
+│   │                          │                 │   └ photo update         │
 │  Termux:API                  │                 └────────────┬─────────────┘
-│   ├ termux-keystore (clé HW) │                              │
+│   ├ termux-keystore (HW key) │                              │
 │   ├ termux-job-scheduler     │                 Google Contacts (sync)
 │   ├ termux-notification      │                              │
 │   └ termux-dialog (menu)     │◄─────────────────────────────┘
-└──────────────────────────────┘     photos stockées localement par Android
+└──────────────────────────────┘     photos stored locally by Android
 ```
 
-## Applis et paquets
+## Apps and packages
 
-| Élément | Source | Version de référence |
+| Item | Source | Reference version |
 |---|---|---|
-| Termux (`com.termux`) | F-Droid (dépôt principal) | 0.118.3 (1002) |
-| Termux:API (`com.termux.api`) | F-Droid (dépôt principal) | 0.53.0 (1002) |
-| Paquets Termux | `pkg install nodejs-lts git openssh termux-api` | Node 24.23 (Termux, 2026-12-04) ; Mac de dev aligné sur `node@24` (Homebrew) |
-| Baileys | npm `baileys` (sans dépendances optionnelles : `legacy-peer-deps`) | 7.0.2 |
+| Termux (`com.termux`) | F-Droid (main repository) | 0.118.3 (1002) |
+| Termux:API (`com.termux.api`) | F-Droid (main repository) | 0.53.0 (1002) |
+| Termux packages | `pkg install nodejs-lts git openssh termux-api` | Node 24.23 (Termux, 2026-12-04); dev Mac aligned on `node@24` (Homebrew) |
+| Baileys | npm `baileys` (without optional dependencies: `legacy-peer-deps`) | 7.0.2 |
 
-Ne pas mélanger les sources (Play Store, GitHub, IzzyOnDroid) : même `sharedUserId`.
-Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux Vault.
+Do not mix sources (Play Store, GitHub, IzzyOnDroid): same `sharedUserId`.
+Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 
-## Règles métier
+## Business rules
 
-1. Contacts concernés : contacts du **compte Google** (pas SIM ni « appareil ») présents **aussi** sur WhatsApp
-   (correspondance par numéro normalisé E.164, numéros sans indicatif lus comme FR).
-2. **Plusieurs numéros sur WhatsApp** : on parcourt les numéros dans l'ordre de la fiche et on retient
-   le **premier qui a une photo**. Le numéro source est mémorisé ; s'il perd sa photo et qu'un autre en a une, on bascule.
-3. Contact avec une photo **assignée par moi** (photo de source CONTACT non posée par le script) → on n'y touche jamais.
-4. **Photo de profil Google** (source PROFILE, affichée sans être assignée à la fiche) → comptée comme « pas de photo » :
-   on l'écrase par la photo WhatsApp (plus souvent à jour).
-   La distinction ne dépend pas du marqueur : People API indique la source de chaque photo
-   (`photos[].metadata.source.type` = `CONTACT` ou `PROFILE`, `default: true` pour l'initiale générée).
-   Seule une photo `CONTACT` compte comme photo ; le marqueur départage ensuite « la mienne » et « celle du script ».
-5. Le script reconnaît ses propres photos grâce à un **marqueur invisible** dans la fiche Google
-   (`clientData`, clé `wa-contact-photo`, non affiché dans Contacts) : URL de la photo Google posée,
-   identifiant de la photo WhatsApp, numéro source. Photo actuelle ≠ URL du marqueur → c'est la mienne.
-   L'état vit dans le compte Google : il survit à une réinstallation de Termux ou à un changement de téléphone.
-   L'image elle-même n'est jamais modifiée (pas de filigrane ni de métadonnées ajoutées).
-6. Détection des changements : identifiant de photo renvoyé par la requête de photo de profil WhatsApp
-   (Baileys le jette ; faire la requête brute pour le récupérer). Téléchargement et envoi seulement si l'identifiant
-   ou le numéro source a changé.
-7. Contact sans photo WhatsApp (sur aucun numéro, ou photo masquée pour moi) → **on ne fait rien** ;
-   si une photo du script est en place, **on garde la dernière**.
-8. Photo posée par le script puis supprimée par moi dans Contacts → **le script la remet**.
-9. Résolution : photo WhatsApp complète (~640 px), pas la miniature.
-   L'appli Contacts d'Android affiche d'abord une miniature et récupère la haute résolution un peu plus tard
-   (constaté le 2026-12-04 : quelques secondes après, photos nettes).
-10. Seuls le champ photo et le marqueur `clientData` sont modifiés (jamais le reste de la fiche :
-    anniversaires, notes, etc. intacts).
-11. Même numéro sur deux fiches → les deux reçoivent la même photo.
+1. Contacts concerned: contacts of the **Google account** (not SIM or "device") that are **also** on WhatsApp
+   (matched by E.164-normalized number; numbers without a country code are read as French).
+2. **Several numbers on WhatsApp**: the numbers are walked in the contact's order and the
+   **first one that has a photo** wins. The source number is remembered; if it loses its photo and another one has
+   a photo, the script switches.
+3. Contact with a photo **assigned by me** (photo of source CONTACT not set by the script) → never touched.
+4. **Google profile photo** (source PROFILE, shown without being assigned to the contact) → counts as "no photo":
+   overwritten by the WhatsApp photo (more often up to date).
+   The distinction does not depend on the marker: People API gives the source of each photo
+   (`photos[].metadata.source.type` = `CONTACT` or `PROFILE`, `default: true` for the generated initial).
+   Only a `CONTACT` photo counts as a photo; the marker then tells "mine" from "the script's".
+5. The script recognizes its own photos thanks to an **invisible marker** in the Google contact
+   (`clientData`, key `wa-contact-photo`, not shown in Contacts): URL of the Google photo it set,
+   WhatsApp photo id, source number. Current photo ≠ marker URL → it is mine.
+   The state lives in the Google account: it survives a Termux reinstall or a change of phone.
+   The image itself is never modified (no watermark, no added metadata).
+6. Change detection: photo id returned by the WhatsApp profile photo request
+   (Baileys drops it; the raw reply is read to get it). Download and upload only when the id
+   or the source number changed.
+7. Contact with no WhatsApp photo (on no number, or photo hidden from me) → **nothing is done**;
+   if a script photo is in place, **the last one is kept**.
+8. Photo set by the script, then deleted by me in Contacts → **the script sets it again**.
+9. Resolution: full WhatsApp photo (~640 px), not the thumbnail.
+   Android's Contacts app first shows a thumbnail and fetches the full resolution a little later
+   (seen on 2026-12-04: a few seconds later, sharp photos).
+10. Only the photo field and the `clientData` marker are modified (never the rest of the contact:
+    birthdays, notes, etc. untouched).
+11. Same number on two contacts → both get the same photo.
 
-### Tableau des cas
+### Cases table
 
-| Photo dans Contacts | Photo WhatsApp retenue | Action |
+| Photo in Contacts | Retained WhatsApp photo | Action |
 |---|---|---|
-| Aucune ou photo de profil Google | Aucune | Rien |
-| Aucune ou photo de profil Google | Photo | Poser la photo + marqueur |
-| La mienne | Peu importe | Rien |
-| Celle du script | Aucune | Garder |
-| Celle du script | Même identifiant, même numéro | Rien |
-| Celle du script | Identifiant ou numéro changé | Mettre à jour |
-| Celle du script remplacée par la mienne | Peu importe | C'est la mienne → rien |
+| None or Google profile photo | None | Nothing |
+| None or Google profile photo | Photo | Set the photo + marker |
+| Mine | Any | Nothing |
+| The script's | None | Keep |
+| The script's | Same id, same number | Nothing |
+| The script's | Id or number changed | Update |
+| The script's, replaced by mine | Any | It is mine → nothing |
 
-## Retour arrière
+## Rollback
 
-- Fonction Apps Script `removeScriptPhotos`, lancée **à la main depuis l'éditeur** (bouton Exécuter) :
-  pas exposée par la web app, pas besoin de Termux ni de WhatsApp.
-- Supprime **uniquement les photos posées par le script** (marqueur présent et URL identique à la photo actuelle),
-  puis efface les marqueurs. Les photos posées par moi ne sont jamais touchées.
-  People API ne sait pas supprimer une entrée `clientData` (liste vide, champ omis ou valeur vide sont ignorés) :
-  « effacer » le marqueur = lui donner la valeur `none`, qui n'est pas un marqueur valide.
-- Un contact en erreur n'arrête pas les autres (erreur notée dans le journal).
-- Relançable sans risque : si le quota d'écriture People API ou la limite d'exécution Apps Script coupe le traitement,
-  une nouvelle exécution reprend là où il en était (seuls les contacts encore marqués sont traités).
-- Irréversible, sauf via Google Contacts → Paramètres → « Annuler les modifications » (jusqu'à 30 jours).
+- Apps Script function `removeScriptPhotos`, run **by hand from the editor** (Run button):
+  not exposed by the web app, no need for Termux or WhatsApp.
+- Removes **only the photos set by the script** (marker present and URL identical to the current photo),
+  then clears the markers. Photos set by me are never touched.
+  People API cannot delete a `clientData` entry (an empty list, an omitted field or an empty value are ignored):
+  "clearing" the marker = giving it the value `none`, which is not a valid marker.
+- One failing contact does not stop the others (error written to the log).
+- Safe to run again: if the People API write quota or the Apps Script time limit cuts the work short,
+  a new run picks up where it stopped (only contacts still marked are handled).
+- Irreversible, except through Google Contacts → Settings → "Undo changes" (up to 30 days).
 
-## Planification
+## Scheduling
 
-- `termux-job-scheduler` lance un passage **tous les 3 jours** (intervalle fixe, persisté au redémarrage,
-  uniquement avec réseau). Pas de logique de rattrapage : un passage raté attend le suivant.
-- Petite pause entre les requêtes WhatsApp (0,5 s) et entre deux paquets d'écritures Google (2 s).
-- Android impose une période de 15 min minimum (`termux-job-scheduler`, JobScheduler) : utilisé seulement pour les tests.
-- Déroulé d'un passage (`termux/src/sync.js`) : `list` → numéros des fiches sans photo à moi → `onWhatsApp` par lots
-  de 50 → photo de profil numéro par numéro, dans l'ordre de chaque fiche, en s'arrêtant au premier qui a une photo
-  (une seule requête par numéro) → **fermeture de WhatsApp** → téléchargement et `setPhotos` par paquets de 5 photos
-  (un seul aller-retour vers la web app par paquet, ~2,5 s chacun ; paquet découpé si les photos dépassent 4,5 Mo). Une fiche en échec n'arrête pas les autres ; 3 échecs de suite arrêtent le passage.
-- Options : `--dry-run` (rien n'est écrit), `--limit N` (au plus N écritures de photo).
-- Retour arrière et passage du téléphone ne se chevauchent pas : `removeScriptPhotos` prend le verrou de la web app.
+- `termux-job-scheduler` starts a run **every 3 days** (fixed interval, persisted across reboots,
+  only with a network). No catch-up logic: a missed run waits for the next one.
+- Short pause between WhatsApp requests (0.5 s) and between two batches of Google writes (2 s).
+- Android enforces a 15 min minimum period (`termux-job-scheduler`, JobScheduler): used only for testing.
+- Flow of a run (`termux/src/sync.js`): `list` → numbers of the contacts without a photo of mine → `onWhatsApp` in
+  batches of 50 → profile photo number by number, in each contact's order, stopping at the first one that has a photo
+  (a single request per number) → **WhatsApp closed** → download and `setPhotos` in batches of 5 photos
+  (one round trip to the web app per batch, ~2.5 s each; a batch is split when its photos exceed 4.5 MB).
+  One failing contact does not stop the others; 3 failures in a row stop the run.
+- Options: `--dry-run` (nothing is written), `--limit N` (at most N photo writes).
+- Rollback and phone run never overlap: `removeScriptPhotos` takes the web app lock.
+- Single run on the phone: `run.lock` in the data directory holds the pid and the boot id. A lock left by an earlier
+  boot (phone restarted during a run) is ignored, even if its pid now belongs to another process.
 
-## Session WhatsApp
+## WhatsApp session
 
-- **Permanente**, liée une fois par **code d'appairage** (pas de QR).
-- Nom d'appareil : « Google Chrome (Ubuntu) » (préréglage standard ; un nom personnalisé fait refuser le code d'appairage).
-  Le journal des passages permet de reconnaître cet appareil (heure de dernière activité).
-- Connexion ouverte **uniquement pendant le passage**, puis socket fermée **sans déconnexion du compte**
-  → la « dernière activité » affichée par WhatsApp = heure du dernier passage.
-- Fichiers de session **chiffrés au repos** avec une clé issue du coffre matériel Android.
-- Un appareil lié inutilisé ~30 jours est retiré par WhatsApp : un passage tous les 3 jours suffit à le garder.
+- **Permanent**, linked once with a **pairing code** (no QR).
+- Device name: "Google Chrome (Ubuntu)" (standard preset; a custom name makes WhatsApp reject the pairing code).
+  The run history makes this device recognizable (last active time).
+- Connection open **only during the run**, then socket closed **without logging out of the account**
+  → the "last active" time shown by WhatsApp = time of the last run.
+- Session files **encrypted at rest** with a key derived from the Android hardware keystore.
+- WhatsApp removes a linked device unused for ~30 days: a run every 3 days is enough to keep it.
 
-## Journal
+## Run history
 
-- Chaque passage est noté : début, fin, résultat, nombre de photos mises à jour (chiffré comme la session).
-  Fichier `history.enc` du dossier de données (500 derniers passages), lu par `npm run history`.
-  Un passage programmé écrit aussi sa sortie (sans numéros) dans `run.log` et finit par une notification.
-- But : comparer avec la « dernière activité » de WhatsApp. Une activité WhatsApp plus récente que le
-  dernier passage du journal = session utilisée par quelqu'un d'autre → révoquer.
-- Pas de contrôle automatique du nombre d'appareils liés (jugé inutile).
+- Every run is recorded: start, end, result, number of photos updated (encrypted like the session).
+  File `history.enc` in the data directory (last 500 runs), read by `npm run history`.
+  A scheduled run also writes its output (without phone numbers) to `run.log` and ends with a notification.
+- Purpose: compare with WhatsApp's "last active". WhatsApp activity more recent than the
+  last run in the history = session used by someone else → revoke.
+- No automatic check of the number of linked devices (deemed unnecessary).
 
 ## Interface
 
-- Commande `photos` dans Termux → menu natif (`termux-dialog`) :
-  Lancer maintenant · Voir le journal · Dernier passage · Réappairer WhatsApp.
-- Notification de fin de passage (`termux-notification`) avec l'heure, le nombre de photos,
-  et des boutons « Voir le journal » / « Relancer ».
+- `photos` command in Termux → native menu (`termux-dialog`):
+  Run now · Show history · Last run · Pair WhatsApp again.
+- End-of-run notification (`termux-notification`) with the time, the number of photos,
+  and "Show history" / "Run again" buttons.
 
-## Sécurité Apps Script
+## Apps Script security
 
-- Web app « exécuter en tant que moi », accès « tout le monde » (appel non authentifié par Google),
-  protégée par **signature des requêtes**.
-- Clé de signature générée dans **Android Keystore** via `termux-keystore` : non exportable.
-  Apps Script ne connaît que la **clé publique** (propriétés du script, hors code).
-- Chaque requête : `{msg, sig}`, où `msg` est la chaîne JSON `{v: 1, ts, nonce, action, params}` et `sig` sa
-  signature ECDSA P-256 / SHA-256 (DER, base64). La signature est vérifiée **avant** de lire `msg`.
-  Rejet si signature invalide, horodatage hors fenêtre (±5 min) ou nonce déjà vu (CacheService, 15 min).
-  Un appelant non authentifié reçoit seulement `unauthorized` ; la raison est dans le journal Apps Script.
-- Un seul appel à la fois (`LockService`).
-- Côté Termux : URL dans `config.json` du dossier de données (hors dépôt) ; délai d'attente de 3 min par appel
-  (Apps Script peut réessayer jusqu'à ~75 s sur une erreur de quota).
-- API minimale :
-  - `ping` → `{pong: true, time}` (vérification).
-  - `list` → `resourceName`, numéros (dans l'ordre de la fiche), état de la photo (aucune / profil Google / CONTACT + URL),
-    marqueur `clientData` du script. Pas de noms ni autres champs.
-  - `setPhoto(resourceName, jpegBase64, waPhotoId, sourceNumber)` → `updateContactPhoto`, puis écriture du marqueur
-    (`updateContact`, `updatePersonFields=clientData`) ; renvoie l'URL de la nouvelle photo.
-  - `setPhotos(items)` → jusqu'à 10 `setPhoto` en une requête ; un résultat par fiche (`ok`, `url` ou `error`),
-    une fiche en échec n'arrête pas les autres. C'est ce qu'utilise le passage.
-  - Le retour arrière n'est **pas** exposé (éditeur uniquement).
-- Historique d'exécution Apps Script = trace des appels.
-- Copie de secours de ce qui doit l'être (URL de la web app, etc.) dans Bitwarden.
+- Web app "execute as me", access "anyone" (call not authenticated by Google),
+  protected by **request signatures**.
+- Signing key generated in the **Android Keystore** through `termux-keystore`: not exportable.
+  Apps Script only knows the **public key** (script properties, outside the code).
+- Every request: `{msg, sig}`, where `msg` is the JSON string `{v: 1, ts, nonce, action, params}` and `sig` its
+  ECDSA P-256 / SHA-256 signature (DER, base64). The signature is checked **before** reading `msg`.
+  Rejected when the signature is invalid, the timestamp is outside the window (±5 min) or the nonce was already seen
+  (CacheService, 15 min). An unauthenticated caller only gets `unauthorized`; the reason is in the Apps Script log.
+- One call at a time (`LockService`).
+- Termux side: URL in `config.json` in the data directory (outside the repository); 3 min timeout per call
+  (Apps Script may retry for up to ~75 s on a quota error).
+- Minimal API:
+  - `ping` → `{pong: true, time}` (check).
+  - `list` → `resourceName`, numbers (in the contact's order), photo state (none / Google profile / CONTACT + URL),
+    the script's `clientData` marker. No names or other fields.
+  - `setPhoto(resourceName, jpegBase64, waPhotoId, sourceNumber)` → `updateContactPhoto`, then marker write
+    (`updateContact`, `updatePersonFields=clientData`); returns the URL of the new photo.
+  - `setPhotos(items)` → up to 10 `setPhoto` in one request; one result per contact (`ok`, `url` or `error`),
+    one failing contact does not stop the others. This is what the run uses.
+  - Rollback is **not** exposed (editor only).
+- Apps Script execution history = trace of the calls.
+- Backup of what needs one (web app URL, etc.) in Bitwarden.
 
-## Risque pour le compte WhatsApp
+## Risk for the WhatsApp account
 
-Baileys est un client non officiel : son usage est contraire aux conditions de WhatsApp, un bannissement est possible.
-Risque **accepté** vu le volume (un passage tous les 3 jours, lecture seule, requêtes espacées, aucun message envoyé).
-Alternatives étudiées et écartées : API officielle (pas d'accès aux photos des autres), whatsapp-web.js (même risque,
-plus lourd), applis tierces (service tiers), automatisation de l'écran (fragile), cache local de WhatsApp
-(nécessite le root, téléphone non rooté).
+Baileys is an unofficial client: using it breaks WhatsApp's terms, a ban is possible.
+Risk **accepted** given the volume (one run every 3 days, read-only, spaced requests, no message sent).
+Alternatives studied and rejected: official API (no access to other people's photos), whatsapp-web.js (same risk,
+heavier), third-party apps (third-party service), screen automation (fragile), WhatsApp's local cache
+(needs root, phone not rooted).
 
-## Modèle de menace (résumé)
+## Threat model (summary)
 
-| Élément | Gravité si volé | Protection |
+| Item | Severity if stolen | Protection |
 |---|---|---|
-| Session WhatsApp | Haute (lire/envoyer des messages) | Sandbox Termux, chiffrement par clé matérielle, visible et révocable dans WhatsApp, journal vs dernière activité |
-| Clé de signature | Moyenne (lire les numéros, changer des photos) | Non exportable (Keystore) |
-| URL Apps Script | Faible | Inutile sans signature valide |
-| Compte Google | — | Protection habituelle du compte |
+| WhatsApp session | High (read/send messages) | Termux sandbox, hardware-key encryption, visible and revocable in WhatsApp, history vs last active |
+| Signing key | Medium (read the numbers, change photos) | Not exportable (Keystore) |
+| Apps Script URL | Low | Useless without a valid signature |
+| Google account | — | The account's usual protection |
 
-Un attaquant capable de voler la session depuis le téléphone a déjà des problèmes bien plus graves à offrir que WhatsApp.
+An attacker able to steal the session from the phone already has far more serious things to go after than WhatsApp.
 
-## Points à valider pendant l'implémentation
+## Points to validate during implementation
 
-- [x] Baileys 7.0.2 : appairage et requêtes validés sur le téléphone le 2026-12-04 (`npm run pair`, `npm run probe`).
-      `onWhatsApp` renvoie des JID `<numéro>@s.whatsapp.net`. La réponse photo contient `id` (numérique, stable entre
-      deux requêtes), `hash` (base64), `direct_path` ; image `type: image` en 640×641 px, JPEG de 30 à 60 Ko.
-      Cas « pas de photo / photo masquée » (erreurs 404 / 401) couvert par les tests mais pas encore observé en vrai.
-      Détails :
-      - `requestPairingCode(numéro)` à la réception du premier `qr` ; l'appairage se termine par une fermeture
-        « restart required » (515) puis une reconnexion. `creds.registered` n'est jamais mis à jour par Baileys :
-        une session appairée se reconnaît à `creds.account`.
-      - `profilePictureUrl(jid, 'image')` ne renvoie que l'URL ; l'identifiant est lu dans la réponse brute
-        (`<picture id=… url=…>`) captée sur l'événement `CB:iq,,picture` pendant la requête de Baileys
-        (qui ajoute lui-même le jeton de confidentialité `tctoken`). Erreurs 404 = pas de photo, 401 = masquée.
-      - `onWhatsApp(...numéros E.164)` pour la correspondance des numéros.
-      - Nom affiché dans la demande d'appairage : `${browser[1]} (${browser[0]})`. Avec un nom personnalisé
-        (« Termux Contact Photos »), WhatsApp a refusé le code (« Couldn't link device ») le 2026-12-04 ; essai avec le
-        préréglage standard de Baileys (`Browsers.ubuntu('Chrome')`) : appairage réussi le 2026-12-04, appareil affiché
-        « Google Chrome (Ubuntu) » dans Appareils connectés.
-- [x] `termux-keystore` : EC (256/384/521) et RSA (2048/3072/4096), clés dans le matériel sécurisé, sans authentification
-      utilisateur. `sign` lit stdin et écrit la signature brute (ECDSA : DER). Clés `wcp-sign` (EC P-256) et `wcp-session`
-      (RSA 2048) créées le 2026-12-04 ; signatures vérifiées hors du téléphone avec la seule clé publique (x, y).
-- [x] Vérification ECDSA P-256 côté Apps Script : pas de vérification native, ni de bibliothèque tierce → `P256.gs`,
-      implémentation BigInt d'une centaine de lignes (vérification seule). Testée contre la crypto de Node et sur les
-      vraies signatures du téléphone. Web app déployée le 2026-12-04 ; une requête signée par une autre clé est refusée.
-      Bout en bout depuis le téléphone le 2026-12-04 : `ping` et `list` signés par `wcp-sign` acceptés (~3 s par appel),
-      125 fiches, états none 121 / mine 3 / script 1 (le contact de test), cohérents avec `diagnose`.
-- [x] Chiffrement de la session : `termux-keystore` ne fait que signer. Signature RSA PKCS#1 v1.5 d'un défi fixe → HKDF → clé AES-256-GCM.
-      Déterminisme de la signature `SHA256withRSA` vérifié le 2026-12-04 (deux signatures identiques). Implémenté (`termux/src/crypto.js`, `auth-state.js`) et utilisé par l'appairage.
-- [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
-      Stable sur quelques minutes le 2026-12-04. Contact de test supprimé le 2026-12-04 (le retour arrière aurait retiré
-      sa photo) : la vérification se fait sur les vraies photos — une fiche « script » doit le rester d'un passage à
-      l'autre sur plusieurs jours (`unchanged` stable, aucune fiche qui bascule en `mine`).
-- [x] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
-      `CONTACT:default` (initiale), `CONTACT` (assignée), `PROFILE` / `PROFILE:default` en plus. Validé le 2026-12-04 sur 124 contacts.
-- [x] Nom d'appareil réellement affiché par WhatsApp : « Google Chrome (Ubuntu) » (nom personnalisé refusé à l'appairage).
-- [ ] Quotas People API en écriture depuis Apps Script (une suppression du retour arrière = 2 écritures : photo + marqueur).
-      Mesures du 2026-12-04, aucune erreur de quota : premier passage complet, 61 photos (~120 écritures) en 6 min 54,
-      soit ~6,8 s par photo (relecture + photo + marqueur côté Apps Script) ; retour arrière de 66 photos (~130 écritures) en deux
-      exécutions (52 en 4 min, limite de temps atteinte, puis 14), ~4,7 s par fiche. À suivre pendant le reste du plan de test.
-- [x] `clientData` lisible et modifiable via le service People avancé d'Apps Script, invisible dans Google Contacts web
-      (fiche et formulaire de modification) et dans l'appli Contacts Android. Validé le 2026-12-04.
+- [x] Baileys 7.0.2: pairing and requests validated on the phone on 2026-12-04 (`npm run pair`, `npm run probe`).
+      `onWhatsApp` returns JIDs `<number>@s.whatsapp.net`. The photo reply holds `id` (numeric, stable between
+      two requests), `hash` (base64), `direct_path`; image `type: image` at 640×641 px, JPEG of 30 to 60 KB.
+      "No photo / hidden photo" case (errors 404 / 401) seen for real on 2026-12-04: 55 contacts without a WhatsApp
+      photo in the first dry run, handled without error.
+      Details:
+      - `requestPairingCode(number)` on the first `qr` event; pairing ends with a
+        "restart required" close (515) then a reconnection. `creds.registered` is never set by Baileys:
+        a paired session is recognized by `creds.account`.
+      - `profilePictureUrl(jid, 'image')` only returns the URL; the id is read from the raw reply
+        (`<picture id=… url=…>`) captured on the `CB:iq,,picture` event during Baileys' request
+        (which adds the `tctoken` privacy token itself). Errors 404 = no photo, 401 = hidden.
+      - `onWhatsApp(...E.164 numbers)` to match the numbers.
+      - Name shown in the pairing request: `${browser[1]} (${browser[0]})`. With a custom name
+        ("Termux Contact Photos"), WhatsApp rejected the code ("Couldn't link device") on 2026-12-04; with Baileys'
+        standard preset (`Browsers.ubuntu('Chrome')`): pairing succeeded on 2026-12-04, device shown as
+        "Google Chrome (Ubuntu)" in Linked devices.
+- [x] `termux-keystore`: EC (256/384/521) and RSA (2048/3072/4096), keys in secure hardware, no user
+      authentication. `sign` reads stdin and writes the raw signature (ECDSA: DER). Keys `wcp-sign` (EC P-256) and
+      `wcp-session` (RSA 2048) created on 2026-12-04; signatures verified off the phone with the public key (x, y) only.
+- [x] ECDSA P-256 verification in Apps Script: no native verification and no third-party library → `P256.gs`,
+      a BigInt implementation of about a hundred lines (verification only). Tested against Node's crypto and on the
+      phone's real signatures. Web app deployed on 2026-12-04; a request signed by another key is rejected.
+      End to end from the phone on 2026-12-04: `ping` and `list` signed by `wcp-sign` accepted (~3 s per call),
+      125 contacts, states none 121 / mine 3 / script 1 (the test contact), consistent with `diagnose`.
+- [x] Session encryption: `termux-keystore` can only sign. RSA PKCS#1 v1.5 signature of a fixed challenge → HKDF →
+      AES-256-GCM key. Determinism of the `SHA256withRSA` signature checked on 2026-12-04 (two identical signatures).
+      Implemented (`termux/src/crypto.js`, `auth-state.js`) and used by pairing.
+- [ ] Stability of the Google photo URL between two reads (used to recognize the photos set by the script).
+      Stable over a few minutes on 2026-12-04. Test contact deleted on 2026-12-04 (the rollback would have removed
+      its photo): the check is done on real photos — a "script" contact must stay so from one run to the next
+      over several days (`unchanged` stable, no contact switching to `mine`).
+- [x] Photo sources returned by `people.connections.list` (`personFields=photos,clientData`) on real contacts:
+      `CONTACT:default` (initial), `CONTACT` (assigned), `PROFILE` / `PROFILE:default` in addition. Validated on
+      2026-12-04 on 124 contacts.
+- [x] Device name actually shown by WhatsApp: "Google Chrome (Ubuntu)" (custom name rejected at pairing).
+- [ ] People API write quotas from Apps Script (one rollback removal = 2 writes: photo + marker).
+      Measured on 2026-12-04, no quota error: first full run, 61 photos (~120 writes) in 6 min 54,
+      i.e. ~6.8 s per photo (re-read + photo + marker in Apps Script); rollback of 66 photos (~130 writes) in two
+      executions (52 in 4 min, time limit reached, then 14), ~4.7 s per contact. To follow during the rest of the
+      test plan.
+- [x] `clientData` readable and writable through Apps Script's People advanced service, invisible in Google Contacts
+      web (contact page and edit form) and in the Android Contacts app. Validated on 2026-12-04.
 
-## Structure prévue du dépôt
+## Repository layout
 
 ```
-termux/        projet Node (Baileys, signature, chiffrement, menu, planification)
-apps-script/   Code.gs (People API), WebApp.gs + P256.gs (web app signée), Diagnostics.gs (validation),
-               appsscript.json (service People, réglages de la web app), test/ (tests Node)
-docs/          conception, installation
+termux/        Node project (Baileys, signing, encryption, run, scheduling)
+apps-script/   Code.gs (People API), WebApp.gs + P256.gs (signed web app), Diagnostics.gs (validation),
+               appsscript.json (People service, web app settings), test/ (Node tests)
+docs/          design, installation
 ```
 
-Jamais dans le dépôt : session WhatsApp, journal, état local, URL de la web app, clés.
+Never in the repository: WhatsApp session, run history, local state, web app URL, keys.

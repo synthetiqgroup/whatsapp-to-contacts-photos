@@ -1,6 +1,6 @@
 /**
  * Validation functions, run by hand from the editor (Run button), in this order.
- * They tick off the "Points à valider" of docs/DESIGN.md.
+ * They tick off the "Points to validate" of docs/DESIGN.md.
  *
  *   1. diagnose()            read-only: photo sources and phone numbers of the whole address book
  *   2. testCreateContact()   creates a test contact "ZZ test whatsapp-to-contacts-photos"

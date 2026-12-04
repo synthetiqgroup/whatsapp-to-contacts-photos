@@ -1,5 +1,5 @@
 // One run: compares Google Contacts with WhatsApp profile photos and sets the missing or changed ones.
-// Rules: docs/DESIGN.md ("Règles métier" and "Tableau des cas").
+// Rules: docs/DESIGN.md ("Business rules" and "Cases table").
 // Pure orchestration: WhatsApp, Google and downloads are passed in, so it is testable without them.
 
 export const WA_LOOKUP_BATCH = 50;

@@ -1,7 +1,7 @@
-# Dépendances
+# Dependencies
 node_modules/
 
-# Secrets et données locales — ne jamais versionner
+# Secrets and local data — never commit
 termux/data/
 *.session
 auth_info*/
@@ -15,8 +15,11 @@ config.local.json
 # Apps Script (clasp)
 .clasprc.json
 
-# Système
+# System
 .DS_Store
 
-# clasp (identifiant du projet Apps Script)
+# clasp (Apps Script project id)
 .clasp.json
+
+# Local notes for Claude Code
+CLAUDE.md
