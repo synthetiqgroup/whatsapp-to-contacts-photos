@@ -58,6 +58,8 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
    si une photo du script est en place, **on garde la dernière**.
 8. Photo posée par le script puis supprimée par moi dans Contacts → **le script la remet**.
 9. Résolution : photo WhatsApp complète (~640 px), pas la miniature.
+   L'appli Contacts d'Android affiche d'abord une miniature et récupère la haute résolution un peu plus tard
+   (constaté le 2026-12-04 : quelques secondes après, photos nettes).
 10. Seuls le champ photo et le marqueur `clientData` sont modifiés (jamais le reste de la fiche :
     anniversaires, notes, etc. intacts).
 11. Même numéro sur deux fiches → les deux reçoivent la même photo.
