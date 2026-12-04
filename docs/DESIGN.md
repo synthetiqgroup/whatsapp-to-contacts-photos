@@ -28,7 +28,7 @@ Téléphone Android                                Compte Google
 |---|---|---|
 | Termux (`com.termux`) | F-Droid (dépôt principal) | 0.118.3 (1002) |
 | Termux:API (`com.termux.api`) | F-Droid (dépôt principal) | 0.53.0 (1002) |
-| Paquets Termux | `pkg install nodejs-lts git termux-api` | — |
+| Paquets Termux | `pkg install nodejs-lts git openssh termux-api` | Node 24.23 (Termux, 2026-12-04) ; Mac de dev aligné sur `node@24` (Homebrew) |
 | Baileys | npm `baileys` | 7.0.1 |
 
 Ne pas mélanger les sources (Play Store, GitHub, IzzyOnDroid) : même `sharedUserId`.
