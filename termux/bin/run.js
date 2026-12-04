@@ -11,7 +11,7 @@ import { useEncryptedAuthState } from '../src/auth-state.js';
 import { webAppUrl } from '../src/config.js';
 import { deriveSessionKey } from '../src/crypto.js';
 import { callWebApp } from '../src/google.js';
-import { appendHistory, formatEntry } from '../src/history.js';
+import { formatEntry, markInterrupted, saveEntry } from '../src/history.js';
 import { nodeVersionWarning, runtimeVersions } from '../src/runtime.js';
 import { acquireLock, ensureDataDir } from '../src/storage.js';
 import { downloadPhoto, runSync } from '../src/sync.js';
@@ -32,6 +32,7 @@ if (!(limit > 0) || (limit !== Infinity && !Number.isInteger(limit))) {
 
 const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
 const entry = {
+  id: `${Date.now()}-${process.pid}`,
   start: new Date().toISOString(),
   trigger: opts.scheduled ? 'scheduled' : 'manual',
   mode: opts['dry-run'] ? 'dry-run' : 'run',
@@ -44,12 +45,17 @@ if (versionWarning) {
   log(`Warning: ${versionWarning}`);
 }
 
+// Recorded at the start, then again at the end: a run cut short still shows in the history.
+const record = () => (key ? saveEntry(key, entry).catch((err) => log(`Could not write the history: ${err.message}`)) : null);
 let key;
 let release;
 try {
-  release = await acquireLock(await ensureDataDir());
-  const url = await webAppUrl();
+  await ensureDataDir();
   key = await deriveSessionKey();
+  await record();
+  release = await acquireLock();
+  if (await markInterrupted(key, entry.id)) log('An earlier run had been cut short (marked as interrupted in the history)');
+  const url = await webAppUrl();
   const auth = await useEncryptedAuthState(key);
   const logger = createLogger();
 
@@ -87,7 +93,7 @@ try {
   process.exitCode = 1;
 } finally {
   entry.end = new Date().toISOString();
-  if (key) await appendHistory(key, entry).catch((err) => log(`Could not write the history: ${err.message}`));
+  await record();
   if (release) await release();
 }
 

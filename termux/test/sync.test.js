@@ -6,7 +6,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BATCH_SIZE, checkJpeg, decide, downloadPhoto, MAX_CONSECUTIVE_FAILURES, runSync } from '../src/sync.js';
-import { appendHistory, formatEntry, readHistory } from '../src/history.js';
+import { appendHistory, formatEntry, markInterrupted, readHistory, saveEntry } from '../src/history.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const A = '+33600000001', B = '+33600000002', C = '+33600000003', D = '+33600000004';
@@ -235,4 +235,23 @@ test('runtime: versions recorded, warning only when Node is not the expected maj
     ok: true, counts: {}, warning: nodeVersionWarning('26.1.0'),
   });
   assert.match(line, /OK .* — WARNING: Node 26\.1\.0/);
+});
+
+test('history: recorded at start, replaced at end, a run cut short is marked interrupted by the next one', async () => {
+  const path = join(await mkdtemp(join(tmpdir(), 'wcp-test-')), 'history.enc');
+  const key = Buffer.alloc(32, 5);
+  const cut = { id: 'a', start: '2026-12-04T20:10:00.000Z', trigger: 'scheduled', mode: 'run' };
+  await saveEntry(key, cut, path); // started, then the phone restarts: no end
+  assert.match(formatEntry((await readHistory(key, path))[0]), /scheduled RUNNING/);
+
+  const next = { id: 'b', start: '2026-12-04T20:26:00.000Z', trigger: 'scheduled', mode: 'run' };
+  await saveEntry(key, next, path);
+  assert.equal(await markInterrupted(key, 'b', path), true);
+  assert.equal(await markInterrupted(key, 'b', path), false, 'only once');
+  await saveEntry(key, { ...next, end: '2026-12-04T20:32:00.000Z', ok: true, counts: { set: 48 } }, path);
+
+  const entries = await readHistory(key, path);
+  assert.equal(entries.length, 2, 'the end replaces the start entry');
+  assert.match(formatEntry(entries[0]), /INTERRUPTED/);
+  assert.match(formatEntry(entries[1]), /OK \(360 s\) 48 set/);
 });

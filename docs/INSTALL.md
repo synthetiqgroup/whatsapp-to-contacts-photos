@@ -417,8 +417,9 @@ Termux does not need to stay open (swiping it away from recent apps is fine). Bu
 Termux:API cancels the job: schedule it again. After a reboot, the phone must be unlocked once before
 any run can start (Android keeps app data encrypted until then).
 
-A scheduled run writes its output to `~/.local/share/whatsapp-to-contacts-photos/run.log` and ends with a
-"Contact photos" notification (summary of the run). To follow:
+A scheduled run writes its output to `~/.local/share/whatsapp-to-contacts-photos/run.log`, between a
+"scheduled job started" line and a "scheduled job ended (exit N)" line, and ends with a "Contact photos" notification
+(summary of the run). A run cut short (reboot) shows as `INTERRUPTED` in `npm run history`. To follow:
 
 ```bash
 tail -n 30 ~/.local/share/whatsapp-to-contacts-photos/run.log

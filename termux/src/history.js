@@ -17,13 +17,45 @@ export async function readHistory(key, path = historyPath()) {
 }
 
 export async function appendHistory(key, entry, path = historyPath()) {
-  const entries = [...(await readHistory(key, path)), entry].slice(-MAX_ENTRIES);
-  await writeEncrypted(path, key, Buffer.from(JSON.stringify(entries)), AAD);
+  await writeHistory(key, [...(await readHistory(key, path)), entry], path);
+}
+
+/**
+ * Writes `entry`, replacing the earlier version with the same id (the one recorded when the run started).
+ * A run is recorded at its start and again at its end: a run cut short (reboot, killed) keeps an entry with no end.
+ */
+export async function saveEntry(key, entry, path = historyPath()) {
+  const entries = await readHistory(key, path);
+  const i = entries.findIndex((e) => e.id && e.id === entry.id);
+  if (i >= 0) entries[i] = entry;
+  else entries.push(entry);
+  await writeHistory(key, entries, path);
+}
+
+/** Marks as interrupted every unfinished entry but `currentId`. Call it while holding the run lock. */
+export async function markInterrupted(key, currentId, path = historyPath()) {
+  const entries = await readHistory(key, path);
+  let changed = false;
+  for (const e of entries) {
+    if (!e.end && !e.interrupted && e.id !== currentId) {
+      e.interrupted = true;
+      changed = true;
+    }
+  }
+  if (changed) await writeHistory(key, entries, path);
+  return changed;
+}
+
+async function writeHistory(key, entries, path) {
+  await writeEncrypted(path, key, Buffer.from(JSON.stringify(entries.slice(-MAX_ENTRIES))), AAD);
 }
 
 /** One line per entry, for the terminal and the notification. */
 export function formatEntry(e) {
   const when = new Date(e.start).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  if (!e.end) {
+    return `${when} ${e.trigger} ${e.interrupted ? 'INTERRUPTED (no end: phone restarted or process killed)' : 'RUNNING (or cut short)'}`;
+  }
   const secs = Math.round((new Date(e.end) - new Date(e.start)) / 1000);
   const c = e.counts || {};
   const what = e.mode === 'dry-run'

@@ -133,7 +133,13 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 
 - Every run is recorded: start, end, result, number of photos updated (encrypted like the session).
   File `history.enc` in the data directory (last 500 runs), read by `npm run history`.
-  A scheduled run also writes its output (without phone numbers) to `run.log` and ends with a notification.
+  A run is recorded **when it starts** (before taking the lock) and again when it ends. A run cut short (phone
+  restarted, process killed) keeps an entry with no end; the next run marks it `INTERRUPTED`. Seen on 2026-12-04:
+  a reboot cut a scheduled run after ~20 photos, the next run counted them `unchanged` and set the other 48.
+  A scheduled run also writes its output (without phone numbers) to `run.log`, framed by "scheduled job started" /
+  "scheduled job ended (exit N)" lines written by the shell script itself (so the log shows Android started the job
+  even if Node fails at once), and ends with a notification. `run.log` is trimmed to its last 2000 lines past ~1 MB.
+  The script sets `HOME`, `PREFIX`, `PATH` and `TMPDIR` itself, in case the job starts with a minimal environment.
 - Purpose: compare with WhatsApp's "last active". WhatsApp activity more recent than the
   last run in the history = session used by someone else → revoke.
 - No automatic check of the number of linked devices (deemed unnecessary).
