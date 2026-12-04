@@ -155,7 +155,11 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 
 ## Points à valider pendant l'implémentation
 
-- [ ] Baileys 7.0.2 (lu dans le code source, à confirmer sur le téléphone avec `npm run pair` et `npm run probe`) :
+- [x] Baileys 7.0.2 : appairage et requêtes validés sur le téléphone le 2026-12-04 (`npm run pair`, `npm run probe`).
+      `onWhatsApp` renvoie des JID `<numéro>@s.whatsapp.net`. La réponse photo contient `id` (numérique, stable entre
+      deux requêtes), `hash` (base64), `direct_path` ; image `type: image` en 640×641 px, JPEG de 30 à 60 Ko.
+      Cas « pas de photo / photo masquée » (erreurs 404 / 401) couvert par les tests mais pas encore observé en vrai.
+      Détails :
       - `requestPairingCode(numéro)` à la réception du premier `qr` ; l'appairage se termine par une fermeture
         « restart required » (515) puis une reconnexion. `creds.registered` n'est jamais mis à jour par Baileys :
         une session appairée se reconnaît à `creds.account`.
