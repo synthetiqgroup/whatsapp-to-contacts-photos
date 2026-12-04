@@ -43,6 +43,9 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 3. Contact avec une photo **assignée par moi** (photo de source CONTACT non posée par le script) → on n'y touche jamais.
 4. **Photo de profil Google** (source PROFILE, affichée sans être assignée à la fiche) → comptée comme « pas de photo » :
    on l'écrase par la photo WhatsApp (plus souvent à jour).
+   La distinction ne dépend pas du marqueur : People API indique la source de chaque photo
+   (`photos[].metadata.source.type` = `CONTACT` ou `PROFILE`, `default: true` pour l'initiale générée).
+   Seule une photo `CONTACT` compte comme photo ; le marqueur départage ensuite « la mienne » et « celle du script ».
 5. Le script reconnaît ses propres photos grâce à un **marqueur invisible** dans la fiche Google
    (`clientData`, clé `wa-contact-photo`, non affiché dans Contacts) : URL de la photo Google posée,
    identifiant de la photo WhatsApp, numéro source. Photo actuelle ≠ URL du marqueur → c'est la mienne.
@@ -75,15 +78,16 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 
 - Fonction Apps Script `removeAllPhotos`, lancée **à la main depuis l'éditeur** (bouton Exécuter) :
   pas exposée par la web app, pas besoin de Termux ni de WhatsApp.
-- Supprime **toutes** les photos de contact, sans distinction (y compris celles posées par moi), et les marqueurs.
+- Supprime **uniquement les photos posées par le script** (marqueur présent et URL identique à la photo actuelle),
+  puis efface les marqueurs. Les photos posées par moi ne sont jamais touchées.
+- Relançable sans risque : si le quota d'écriture People API ou la limite d'exécution Apps Script coupe le traitement,
+  une nouvelle exécution reprend là où il en était (seuls les contacts encore marqués sont traités).
 - Irréversible, sauf via Google Contacts → Paramètres → « Annuler les modifications » (jusqu'à 30 jours).
 
 ## Planification
 
-- `termux-job-scheduler` lance une vérification **quotidienne** (persistée au redémarrage).
-- **Deux passages par semaine** : le script travaille le **lundi et le jeudi**, ou n'importe quel jour
-  si le dernier passage réussi date de **4 jours ou plus** (rattrape un jour manqué ; `termux-job-scheduler`
-  ne sait faire que des intervalles, d'où la vérification quotidienne).
+- `termux-job-scheduler` lance un passage **tous les 3 jours** (intervalle fixe, persisté au redémarrage,
+  uniquement avec réseau). Pas de logique de rattrapage : un passage raté attend le suivant.
 - Petite pause entre les requêtes WhatsApp et entre les écritures Google.
 
 ## Session WhatsApp
@@ -93,7 +97,7 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 - Connexion ouverte **uniquement pendant le passage**, puis socket fermée **sans déconnexion du compte**
   → la « dernière activité » affichée par WhatsApp = heure du dernier passage.
 - Fichiers de session **chiffrés au repos** avec une clé issue du coffre matériel Android.
-- Un appareil lié inutilisé ~30 jours est retiré par WhatsApp : deux passages par semaine suffisent à le garder.
+- Un appareil lié inutilisé ~30 jours est retiré par WhatsApp : un passage tous les 3 jours suffit à le garder.
 
 ## Journal
 
@@ -129,7 +133,7 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 ## Risque pour le compte WhatsApp
 
 Baileys est un client non officiel : son usage est contraire aux conditions de WhatsApp, un bannissement est possible.
-Risque **accepté** vu le volume (deux passages par semaine, lecture seule, requêtes espacées, aucun message envoyé).
+Risque **accepté** vu le volume (un passage tous les 3 jours, lecture seule, requêtes espacées, aucun message envoyé).
 Alternatives étudiées et écartées : API officielle (pas d'accès aux photos des autres), whatsapp-web.js (même risque,
 plus lourd), applis tierces (service tiers), automatisation de l'écran (fragile), cache local de WhatsApp
 (nécessite le root, téléphone non rooté).
@@ -151,11 +155,12 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [ ] `termux-keystore` : algorithmes disponibles (EC / RSA) et format de signature ; vérification côté Apps Script (pas de vérification ECDSA/RSA native → bibliothèque JS embarquée, ex. jsrsasign).
 - [ ] Chiffrement de la session : `termux-keystore` ne fait que signer. Piste : signature RSA PKCS#1 v1.5 (déterministe) d'un défi fixe → HKDF → clé AES-256-GCM. À valider.
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
+- [ ] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
+      aucune photo / photo de profil Google / photo assignée.
 - [ ] Nom d'appareil réellement affiché par WhatsApp.
 - [ ] Quotas People API en écriture depuis Apps Script.
 - [ ] `clientData` lisible et modifiable via le service People avancé d'Apps Script, et invisible dans l'appli Contacts.
-- [ ] Distinguer photo de profil Google (source PROFILE) et photo assignée (source CONTACT) dans la réponse People API.
-- [ ] `deleteContactPhoto` pour le retour arrière (quota, durée d'exécution Apps Script ~6 min → traiter par lots).
+- [ ] Quota d'écriture People API réel (une suppression = 2 écritures : photo + marqueur).
 
 ## Structure prévue du dépôt
 
