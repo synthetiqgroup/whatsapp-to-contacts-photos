@@ -104,11 +104,12 @@ main() {
   if [ -f "$DATA_DIR/config.json" ] && grep -q '"webAppUrl"' "$DATA_DIR/config.json"; then
     ok "web app URL already saved"
   else
-    echo "In the Apps Script project (docs/INSTALL.md, section 1), script property SIGNING_PUBLIC_KEY ="
+    echo "Copy the whole line below, braces included, into the Apps Script script property SIGNING_PUBLIC_KEY"
+    echo "(Project Settings > Script properties; docs/INSTALL.md, section 1), and save it before going on:"
     echo
     npm run --silent public-key
     echo
-    echo "Deploy the web app if needed, then paste its URL (https://script.google.com/macros/s/.../exec):"
+    echo "Then paste the web app URL, ending in /exec (editor: Deploy > Manage deployments > Web app > URL):"
     read -r url
     npm run --silent set-url -- "$url"
   fi
@@ -119,7 +120,8 @@ main() {
   if [ -f "$DATA_DIR/session.enc" ]; then
     ok "already paired"
   else
-    echo "Your own WhatsApp number, international format (+<country code><number>):"
+    echo "Your own WhatsApp number: + then country code then number without its leading 0, no spaces"
+    echo "(e.g. 06 12 34 56 78 in France -> +33612345678):"
     read -r number
     npm run --silent pair -- "$number"
   fi
@@ -137,7 +139,8 @@ main() {
   esac
 
   echo
-  echo "Done. First real run now, if you want it: cd $TERMUX_DIR && npm run sync"
+  echo "Done. Android often starts the first scheduled run right away: if the status above says RUNNING, it is"
+  echo "the first real run (follow it: tail -f $DATA_DIR/run.log). Otherwise start it: cd $TERMUX_DIR && npm run sync"
   echo "Also check, in Android settings, that Termux and Termux:API have an unrestricted battery (docs/INSTALL.md, 2.1)."
 }
 

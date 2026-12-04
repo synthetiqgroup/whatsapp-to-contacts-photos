@@ -3,6 +3,13 @@
 Releases are `vX.Y.Z` tags; the phone runs the latest one (`sh termux/setup.sh update`).
 A release that changes `apps-script/` also needs `npm run deploy` (see docs/OPERATIONS.md, "Update").
 
+## v1.1.1 — 2026-12-04
+
+- Validated end to end from scratch: new Apps Script project, Termux and Termux:API reinstalled, `setup.sh`,
+  first scheduled run.
+- `setup.sh` and INSTALL: format of the WhatsApp number, of the public key to paste, how to find the web app URL
+  again, and the first scheduled run that Android often starts right away.
+
 ## v1.1.0 — 2026-12-04
 
 - Numbers saved without a country code use the script property `DEFAULT_COUNTRY_CODE` (France, `33`, when unset):

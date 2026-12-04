@@ -62,7 +62,7 @@ then **Save script properties**. No redeploy needed after a change.
 
 | Property | Required | Value |
 |---|---|---|
-| `SIGNING_PUBLIC_KEY` | yes | The line printed on the phone by `termux/setup.sh` or `npm run public-key`: `{"x":"…","y":"…"}` (64 hex characters each). Replace it if the phone's `wcp-sign` key is recreated. |
+| `SIGNING_PUBLIC_KEY` | yes | The line printed on the phone by `termux/setup.sh` or `npm run public-key`, copied whole, braces and quotes included: `{"x":"<64 hex characters>","y":"<64 hex characters>"}`. Not a secret. Replace it if the phone's `wcp-sign` key is recreated. |
 | `DEFAULT_COUNTRY_CODE` | if not in France | Country calling code, digits only (`44`, `1`, `49`…), used for numbers saved without one (`07…`). Default `33` (France). Numbers saved as `+…` are not affected. |
 | `HEARTBEAT_MAX_AGE_DAYS` | no | Days without a successful run before the alert e-mail. Default `7`. |
 
@@ -117,6 +117,11 @@ otherwise the answer is `{"ok":false,"error":"unauthorized"}`.
 **Execute as: Me**, **Who has access: Anyone** → **Deploy**. Google asks for the permissions
 ([Permissions](#run-a-function-from-the-editor)), then shows the **Web app URL**:
 `https://script.google.com/macros/s/…/exec`. Copy it: the phone needs it in § 2.0.
+
+**Find the URL again**: **Deploy** → **Manage deployments** → the active deployment (type **Web app**) →
+**URL** → **Copy**. Take the URL ending in `/exec`; the one under **Deploy** → **Test deployments** ends in `/dev`,
+only works for you signed in, and the phone cannot use it. On the phone, once saved:
+`cat ~/.local/share/whatsapp-to-contacts-photos/config.json`.
 With clasp instead: `npx clasp create-version "v1"`, then `npx clasp create-deployment -V 1 -d "v1"`.
 
 The URL **never** goes into the repository; keep a copy in your password manager. Anyone who has it still needs
@@ -188,8 +193,12 @@ for `SIGNING_PUBLIC_KEY` and asks for the web app URL, checks the web app, pairs
 makes a dry run and offers to schedule a run every 3 days. It stops at the first problem with what to do; run it
 again once fixed: the steps already done are skipped.
 
-When it prints the public key, save it as `SIGNING_PUBLIC_KEY` ([Script properties](#script-properties)) before
-pasting the URL: the script checks the web app right after. Copy and paste in Termux: long press on the text →
+When it prints the public key, a line like `{"x":"<64 hex characters>","y":"<64 hex characters>"}`, copy it whole (braces and quotes
+included) into the property `SIGNING_PUBLIC_KEY` ([Script properties](#script-properties)) and save, before
+pasting the URL: the script checks the web app right after. The permissions must be granted already (first
+deployment, or `installHeartbeatTrigger`), otherwise Google answers with an authorization page and the check fails.
+When it asks for your WhatsApp number: `+`, country code, number without its leading 0, no spaces
+(`06 12 34 56 78` in France → `+33612345678`). Without the `+` it is refused; run the script again. Copy and paste in Termux: long press on the text →
 **Select** / **Copy**; long press → **Paste**. To move a value between the phone and a computer, send it to
 yourself (e-mail, notes) — the public key and the URL are not secrets in themselves, but keep the URL private.
 During pairing, the script shows an 8-character code (also as a notification): enter it in WhatsApp →
@@ -370,7 +379,8 @@ Expected: `ℹ fail 0`.
 
 #### Pairing (once)
 
-Replace the number with **your own WhatsApp number**, in international format, without the leading 0:
+Replace the number with **your own WhatsApp number**, in international format: `+`, country code, number without
+its leading 0, no spaces (`06 12 34 56 78` in France → `+33612345678`):
 
 ```bash
 npm run pair -- +447700900123
@@ -478,6 +488,10 @@ npm run schedule -- 3d
 ```
 
 Other forms: `15m`, `12h`; `npm run schedule -- off` (stop).
+
+Android often starts a new periodic job **right away**: `status` then shows the last run as `RUNNING`. That run is
+a real one; wait for it (`tail -f ~/.local/share/whatsapp-to-contacts-photos/run.log`, notification at the end)
+before `npm run sync`, which would otherwise stop with `Another run is in progress`.
 
 ```bash
 npm run schedule -- status
