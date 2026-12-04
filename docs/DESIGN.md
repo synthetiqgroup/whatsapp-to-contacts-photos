@@ -208,6 +208,9 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
       `CONTACT:default` (initiale), `CONTACT` (assignée), `PROFILE` / `PROFILE:default` en plus. Validé le 2026-12-04 sur 124 contacts.
 - [x] Nom d'appareil réellement affiché par WhatsApp : « Google Chrome (Ubuntu) » (nom personnalisé refusé à l'appairage).
 - [ ] Quotas People API en écriture depuis Apps Script (une suppression du retour arrière = 2 écritures : photo + marqueur).
+      Mesures du 2026-12-04, aucune erreur de quota : premier passage complet, 61 photos (~120 écritures) en 6 min 54,
+      soit ~6,8 s par photo (relecture + photo + marqueur côté Apps Script) ; retour arrière de 66 photos (~130 écritures) en deux
+      exécutions (52 en 4 min, limite de temps atteinte, puis 14), ~4,7 s par fiche. À suivre pendant le reste du plan de test.
 - [x] `clientData` lisible et modifiable via le service People avancé d'Apps Script, invisible dans Google Contacts web
       (fiche et formulaire de modification) et dans l'appli Contacts Android. Validé le 2026-12-04.
 
