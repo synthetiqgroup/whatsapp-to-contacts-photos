@@ -39,6 +39,14 @@ Sent by `checkHeartbeat` (apps-script/Heartbeat.gs) when no run has gone to the 
 Phone gone for good: [Phone lost](#phone-lost-or-session-suspected-stolen). Stop the alerts on purpose:
 `removeHeartbeatTrigger` in the Apps Script editor.
 
+## A photo looks blurry on the phone
+
+Normal, the first time only. The run gives Google the full photo (~640 px): contacts.google.com shows it sharp at
+once. The phone's contacts sync first downloads a **thumbnail** for every contact, and the full photo only when it
+is needed, usually when you open the contact: open it and wait a few seconds. The full photo then stays cached on
+the phone. Only contacts whose photo was just set or changed are concerned. Some phones also fetch full photos
+in the background later (Wi-Fi, charging); it depends on the maker. Not a bug, and nothing to fix on the script side.
+
 ## A contact has a WhatsApp photo but did not get it
 
 Check, in this order:

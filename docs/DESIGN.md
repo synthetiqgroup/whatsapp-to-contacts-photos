@@ -75,7 +75,10 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
 8. Photo set by the script, then deleted by the owner in Contacts → **the script sets it again**.
 9. Resolution: full WhatsApp photo (~640 px), not the thumbnail.
    Android's Contacts app first shows a thumbnail and fetches the full resolution a little later
-   (seen on 2026-12-04: a few seconds later, sharp photos).
+   (seen on 2026-12-04: a few seconds later, sharp photos). The contacts sync of the phone downloads thumbnails for
+   every contact, and the full photo only when it is needed, usually when the contact is opened; it is then cached.
+   Nothing on the Google side can change that: no setting or API asks the phone to download full photos in advance.
+   Opening every contact automatically from Termux was rejected (fragile, intrusive, depends on the phone's maker).
 10. Only the photo field and the `clientData` marker are modified (never the rest of the contact:
     birthdays, notes, etc. untouched).
 11. Same number on two contacts → both get the same photo.
