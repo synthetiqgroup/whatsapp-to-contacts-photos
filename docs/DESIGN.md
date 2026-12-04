@@ -123,9 +123,15 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
   protégée par **signature des requêtes**.
 - Clé de signature générée dans **Android Keystore** via `termux-keystore` : non exportable.
   Apps Script ne connaît que la **clé publique** (propriétés du script, hors code).
-- Chaque requête : horodatage + nonce + corps, signés. Rejet si signature invalide,
-  horodatage hors fenêtre (~5 min) ou nonce déjà vu (CacheService).
+- Chaque requête : `{msg, sig}`, où `msg` est la chaîne JSON `{v: 1, ts, nonce, action, params}` et `sig` sa
+  signature ECDSA P-256 / SHA-256 (DER, base64). La signature est vérifiée **avant** de lire `msg`.
+  Rejet si signature invalide, horodatage hors fenêtre (±5 min) ou nonce déjà vu (CacheService, 15 min).
+  Un appelant non authentifié reçoit seulement `unauthorized` ; la raison est dans le journal Apps Script.
+- Un seul appel à la fois (`LockService`).
+- Côté Termux : URL dans `config.json` du dossier de données (hors dépôt) ; délai d'attente de 3 min par appel
+  (Apps Script peut réessayer jusqu'à ~75 s sur une erreur de quota).
 - API minimale :
+  - `ping` → `{pong: true, time}` (vérification).
   - `list` → `resourceName`, numéros (dans l'ordre de la fiche), état de la photo (aucune / profil Google / CONTACT + URL),
     marqueur `clientData` du script. Pas de noms ni autres champs.
   - `setPhoto(resourceName, jpegBase64, waPhotoId, sourceNumber)` → `updateContactPhoto`, puis écriture du marqueur
@@ -174,9 +180,11 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [x] `termux-keystore` : EC (256/384/521) et RSA (2048/3072/4096), clés dans le matériel sécurisé, sans authentification
       utilisateur. `sign` lit stdin et écrit la signature brute (ECDSA : DER). Clés `wcp-sign` (EC P-256) et `wcp-session`
       (RSA 2048) créées le 2026-12-04 ; signatures vérifiées hors du téléphone avec la seule clé publique (x, y).
-- [ ] Vérification ECDSA P-256 côté Apps Script (pas de vérification native → bibliothèque JS embarquée, ex. jsrsasign).
-- [ ] Chiffrement de la session : `termux-keystore` ne fait que signer. Signature RSA PKCS#1 v1.5 d'un défi fixe → HKDF → clé AES-256-GCM.
-      Déterminisme de la signature `SHA256withRSA` vérifié le 2026-12-04 (deux signatures identiques). Reste à l'implémenter.
+- [x] Vérification ECDSA P-256 côté Apps Script : pas de vérification native, ni de bibliothèque tierce → `P256.gs`,
+      implémentation BigInt d'une centaine de lignes (vérification seule). Testée contre la crypto de Node et sur les
+      vraies signatures du téléphone. Web app déployée le 2026-12-04 ; une requête signée par une autre clé est refusée.
+- [x] Chiffrement de la session : `termux-keystore` ne fait que signer. Signature RSA PKCS#1 v1.5 d'un défi fixe → HKDF → clé AES-256-GCM.
+      Déterminisme de la signature `SHA256withRSA` vérifié le 2026-12-04 (deux signatures identiques). Implémenté (`termux/src/crypto.js`, `auth-state.js`) et utilisé par l'appairage.
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
       Stable sur quelques minutes le 2026-12-04 ; à revérifier après plusieurs jours (contact de test laissé en place).
 - [x] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
@@ -190,7 +198,8 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 
 ```
 termux/        projet Node (Baileys, signature, chiffrement, menu, planification)
-apps-script/   Code.gs (People API), Diagnostics.gs (validation), appsscript.json (service People activé)
+apps-script/   Code.gs (People API), WebApp.gs + P256.gs (web app signée), Diagnostics.gs (validation),
+               appsscript.json (service People, réglages de la web app), test/ (tests Node)
 docs/          conception, installation
 ```
 

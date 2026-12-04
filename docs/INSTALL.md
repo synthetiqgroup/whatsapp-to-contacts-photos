@@ -10,7 +10,7 @@
 3. Dans l'éditeur, recréer les fichiers de `apps-script/` en copiant leur contenu :
    - `appsscript.json` (remplace le contenu existant) ;
    - `Code.gs` (remplace le `Code.gs` par défaut) ;
-   - `Diagnostics.gs` (bouton **+** → Script, nommé `Diagnostics`).
+   - `Diagnostics.gs`, `P256.gs`, `WebApp.gs` (bouton **+** → Script, nommés `Diagnostics`, `P256`, `WebApp`).
 4. Enregistrer. Le service avancé **People API** est activé par le manifeste
    (il apparaît sous **Services** dans la colonne de gauche).
 
@@ -22,7 +22,13 @@
 
 ### Tests locaux
 
-`node --test 'apps-script/test/*.test.mjs'` : teste `Code.gs` contre un faux service People (aucun accès au compte).
+```bash
+node --test 'apps-script/test/*.test.mjs'
+```
+
+Teste `Code.gs` contre un faux service People, la vérification ECDSA de `P256.gs` contre la crypto de Node,
+et `WebApp.gs` avec des requêtes construites par le client Termux (`termux/src/google.js`). Aucun accès au compte.
+Attendu : `ℹ fail 0`.
 
 ### Valider (fonctions de `Diagnostics.gs`)
 
@@ -39,6 +45,60 @@ Choisir la fonction dans la liste en haut de l'éditeur, puis **Exécuter**. Le 
 | — | *(optionnel)* | Remplacer la photo à la main dans Contacts, puis `testReread` → état `mine`. |
 | 5 | `testRollback` | Photo supprimée si elle vient du script, marqueur effacé. |
 | 6 | `testDeleteContact` | Supprime le contact de test. |
+
+### Web app (appelée par le téléphone)
+
+Déployée « exécuter en tant que moi », accès « tout le monde » (réglages fixés par `appsscript.json`).
+Google n'authentifie pas l'appelant : chaque requête doit être signée par la clé `wcp-sign` du téléphone,
+sinon la réponse est `{"ok":false,"error":"unauthorized"}`.
+
+**Déploiement** — avec clasp, depuis la racine du dépôt :
+
+```bash
+clasp push --force
+```
+
+```bash
+clasp create-version "description"
+```
+
+Premier déploiement (remplacer `N` par le numéro de version affiché) :
+
+```bash
+clasp create-deployment -V N -d "description"
+```
+
+Mises à jour suivantes : même URL, en réutilisant l'identifiant du déploiement (`clasp list-deployments`,
+la ligne **qui n'est pas** `@HEAD`) :
+
+```bash
+clasp update-deployment ID_DU_DEPLOIEMENT -V N -d "description"
+```
+
+Sans clasp : **Déployer** → **Nouveau déploiement** → type **Application Web**, **Exécuter en tant que : Moi**,
+**Qui a accès : Tout le monde** ; pour une mise à jour, **Déployer** → **Gérer les déploiements** → crayon →
+**Version : Nouvelle version**.
+
+URL de la web app : `https://script.google.com/macros/s/ID_DU_DEPLOIEMENT/exec`. Elle ne va **jamais** dans le
+dépôt : on la saisit sur le téléphone (§ 2.6) et on en garde une copie dans Bitwarden.
+
+> Le parseur d'Apps Script refuse les littéraux BigInt (`1n`) : `P256.gs` utilise `BigInt(1)`.
+
+**Clé publique** — **Paramètres du projet** → **Propriétés du script** → **Modifier les propriétés de script** →
+**Ajouter une propriété de script** :
+
+- Propriété : `SIGNING_PUBLIC_KEY`
+- Valeur : la ligne affichée par `npm run public-key` sur le téléphone (§ 2.6), de la forme
+  `{"x":"…64 caractères hex…","y":"…64 caractères hex…"}`
+
+puis **Enregistrer les propriétés de script**. Pas besoin de redéployer. Si la clé `wcp-sign` est recréée,
+remplacer cette valeur.
+
+Contrôle rapide depuis n'importe quel ordinateur (doit répondre `unauthorized`, la requête n'étant pas signée) :
+
+```bash
+curl -sL https://script.google.com/macros/s/ID_DU_DEPLOIEMENT/exec
+```
 
 ### Retour arrière
 
@@ -250,3 +310,28 @@ rm ~/.local/share/whatsapp-to-contacts-photos/session.enc
 ```
 
 et relancer `npm run pair`.
+
+### 2.6 Web app Apps Script
+
+Clé publique à copier dans la propriété `SIGNING_PUBLIC_KEY` du script (§ 1, « Web app ») :
+
+```bash
+cd ~/whatsapp-to-contacts-photos/termux && npm run public-key
+```
+
+Enregistrer l'URL de la web app (stockée dans `~/.local/share/whatsapp-to-contacts-photos/config.json`,
+hors du dépôt) :
+
+```bash
+npm run set-url -- https://script.google.com/macros/s/ID_DU_DEPLOIEMENT/exec
+```
+
+Vérification (lecture seule : un `ping` signé, puis la liste des contacts résumée en nombres) :
+
+```bash
+npm run google-check
+```
+
+Attendu : `ping: {"pong":true,…}` puis `list: N contacts, … photo states {…}`.
+`Web app refused ping: unauthorized` signifie que la clé publique du script ne correspond pas à `wcp-sign`
+(ou que l'horloge du téléphone a plus de 5 minutes d'écart) ; le détail est dans **Exécutions** de l'éditeur Apps Script.

@@ -8,6 +8,9 @@
   "scripts": {
     "pair": "node bin/pair.js",
     "probe": "node bin/probe.js",
+    "public-key": "node bin/public-key.js",
+    "set-url": "node bin/set-url.js",
+    "google-check": "node bin/google-check.js",
     "test": "node --test 'test/*.test.js'"
   },
   "dependencies": {

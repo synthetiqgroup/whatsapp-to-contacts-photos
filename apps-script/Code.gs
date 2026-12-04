@@ -7,8 +7,7 @@
  *   - setPhoto_()           sets a WhatsApp photo and writes the clientData marker
  *   - removeScriptPhotos()  rollback, run by hand from the editor
  *
- * The web app (doPost + request signature check) comes in a later step:
- * until it exists, nothing is exposed.
+ * The web app entry point (doPost, request signature check) is in WebApp.gs.
  */
 
 const MARKER_KEY = 'wa-contact-photo';
@@ -25,11 +24,13 @@ const MAX_PHOTO_BASE64_LENGTH = 5 * 1024 * 1024;
 const ROLLBACK_TIME_BUDGET_MS = 4 * 60 * 1000; // Apps Script stops executions after 6 minutes
 
 /* ------------------------------------------------------------------ */
-/* API actions (called by the future web app)                          */
+/* API actions (called by the web app, see WebApp.gs)                  */
 /* ------------------------------------------------------------------ */
 
 function handle_(action, params) {
   switch (action) {
+    case 'ping':
+      return { pong: true, time: new Date().toISOString() };
     case 'list':
       return { contacts: listContacts_() };
     case 'setPhoto':
