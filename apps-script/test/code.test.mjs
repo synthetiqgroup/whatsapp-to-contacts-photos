@@ -25,7 +25,9 @@ function fakePeople() {
         assert.equal(opts.updatePersonFields, 'clientData');
         if (body.etag !== db[rn].etag) throw new Error('etag périmé');
         bump(rn);
-        db[rn].clientData = body.clientData;
+        // Comme Google (constaté) : liste vide, champ omis ou entrée à valeur vide → ignorés.
+        const kept = (body.clientData || []).filter((d) => d.value !== '');
+        if (kept.length) db[rn].clientData = kept;
         return clone(db[rn]);
       },
       Connections: {
@@ -91,6 +93,8 @@ test('état de la photo : aucune, initiale, profil Google, la mienne, celle du s
   assert.equal(S({ photos: [{ url: 'autre=s100', metadata: { source: { type: 'CONTACT' } } }], clientData: marked('u=s100') }), 'mine');
   // Marqueur illisible : ignoré.
   assert.equal(S({ photos: [{ url: 'u', metadata: { source: { type: 'CONTACT' } } }], clientData: [{ key: 'wa-contact-photo', value: '{' }] }), 'mine');
+  assert.equal(S({ photos: [{ url: 'u', metadata: { source: { type: 'CONTACT' } } }], clientData: [{ key: 'wa-contact-photo', value: '{}' }] }), 'mine');
+  assert.equal(S({ photos: [{ url: 'u', metadata: { source: { type: 'CONTACT' } } }], clientData: [{ key: 'wa-contact-photo', value: 'aucun' }] }), 'mine');
 });
 
 test('liste : contacts avec numéro seulement, pagination, aucun nom renvoyé', () => {
@@ -148,11 +152,14 @@ test('retour arrière : seulement les photos du script, tous les marqueurs effac
   ctx.setPhoto_('people/c1', 'AAA', 'w1', '');
   ctx.removeScriptPhotos();
   assert.equal(ctx.photoStatus_(db['people/c1']).state, 'none');
-  assert.deepEqual(clone(db['people/c1'].clientData), []);
+  assert.deepEqual(clone(db['people/c1'].clientData), [{ key: 'wa-contact-photo', value: 'aucun' }]);
+  assert.equal(ctx.readMarker_(db['people/c1']), null);
   assert.equal(db['people/c2'].photos[0].url, 'mienne');
   assert.equal(db['people/c3'].photos[0].url, 'mienne3');
-  assert.deepEqual(clone(db['people/c3'].clientData), [{ key: 'autre', value: 'garde' }]);
+  assert.deepEqual(clone(db['people/c3'].clientData), [{ key: 'autre', value: 'garde' }, { key: 'wa-contact-photo', value: 'aucun' }]);
   assert.match(logs.at(-1), /supprimées : 1 · marqueurs effacés : 2 · restant : 0/);
+  ctx.removeScriptPhotos(); // relance : plus rien à faire
+  assert.match(logs.at(-1), /supprimées : 0 · marqueurs effacés : 0 · restant : 0/);
 });
 
 test('withRetry_ : réessaie sur quota, abandonne sur autre erreur', () => {

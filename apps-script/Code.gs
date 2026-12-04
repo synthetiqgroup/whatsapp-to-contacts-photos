@@ -12,6 +12,7 @@
  */
 
 const MARKER_KEY = 'wa-contact-photo';
+const MARKER_CLEARED = 'aucun';
 const PERSON_FIELDS = 'phoneNumbers,photos,clientData';
 const DEFAULT_COUNTRY_CODE = '33';
 const RESOURCE_NAME_RE = /^people\/c\d+$/;
@@ -150,7 +151,12 @@ function samePhotoUrl_(a, b) {
 function readMarker_(person) {
   const entry = (person.clientData || []).find(function (d) { return d.key === MARKER_KEY; });
   if (!entry) return null;
-  try { return JSON.parse(entry.value); } catch (err) { return null; }
+  try {
+    const m = JSON.parse(entry.value);
+    return m && typeof m === 'object' && m.u ? m : null;
+  } catch (err) {
+    return null;
+  }
 }
 
 /** Remplace le marqueur (ou l'efface si marker est null) en conservant le clientData des autres applis. */
@@ -158,7 +164,9 @@ function writeMarker_(person, marker) {
   const data = (person.clientData || [])
     .filter(function (d) { return d.key !== MARKER_KEY; })
     .map(function (d) { return { key: d.key, value: d.value }; });
-  if (marker) data.push({ key: MARKER_KEY, value: JSON.stringify(marker) });
+  // People API n'efface pas une entrée clientData (liste vide, champ omis ou valeur vide : ignorés).
+  // Pour « effacer » le marqueur, on écrit une valeur qui n'est pas un marqueur valide.
+  data.push({ key: MARKER_KEY, value: marker ? JSON.stringify(marker) : MARKER_CLEARED });
 
   return withRetry_(function () {
     return People.People.updateContact(

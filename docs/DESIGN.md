@@ -80,6 +80,8 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
   pas exposée par la web app, pas besoin de Termux ni de WhatsApp.
 - Supprime **uniquement les photos posées par le script** (marqueur présent et URL identique à la photo actuelle),
   puis efface les marqueurs. Les photos posées par moi ne sont jamais touchées.
+  People API ne sait pas supprimer une entrée `clientData` (liste vide, champ omis ou valeur vide sont ignorés) :
+  « effacer » le marqueur = lui donner la valeur `aucun`, qui n'est pas un marqueur valide.
 - Relançable sans risque : si le quota d'écriture People API ou la limite d'exécution Apps Script coupe le traitement,
   une nouvelle exécution reprend là où il en était (seuls les contacts encore marqués sont traités).
 - Irréversible, sauf via Google Contacts → Paramètres → « Annuler les modifications » (jusqu'à 30 jours).
@@ -155,11 +157,13 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [ ] `termux-keystore` : algorithmes disponibles (EC / RSA) et format de signature ; vérification côté Apps Script (pas de vérification ECDSA/RSA native → bibliothèque JS embarquée, ex. jsrsasign).
 - [ ] Chiffrement de la session : `termux-keystore` ne fait que signer. Piste : signature RSA PKCS#1 v1.5 (déterministe) d'un défi fixe → HKDF → clé AES-256-GCM. À valider.
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
-- [ ] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
-      aucune photo / photo de profil Google / photo assignée.
+      Stable sur quelques minutes le 2026-12-04 ; à revérifier après plusieurs jours (contact de test laissé en place).
+- [x] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
+      `CONTACT:default` (initiale), `CONTACT` (assignée), `PROFILE` / `PROFILE:default` en plus. Validé le 2026-12-04 sur 124 contacts.
 - [ ] Nom d'appareil réellement affiché par WhatsApp.
 - [ ] Quotas People API en écriture depuis Apps Script (une suppression du retour arrière = 2 écritures : photo + marqueur).
-- [ ] `clientData` lisible et modifiable via le service People avancé d'Apps Script, et invisible dans l'appli Contacts.
+- [x] `clientData` lisible et modifiable via le service People avancé d'Apps Script, invisible dans Google Contacts web
+      (fiche et formulaire de modification). Validé le 2026-12-04. Reste à regarder l'appli Contacts Android.
 
 ## Structure prévue du dépôt
 
