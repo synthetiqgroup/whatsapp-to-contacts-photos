@@ -57,7 +57,8 @@ try {
       };
     },
     download: (photoUrl) => downloadPhoto(photoUrl),
-    setPhoto: (params) => callWebApp(url, 'setPhoto', params),
+    // Up to 5 photos × 3 People API writes, with Apps Script's retries: allow more than one call's timeout.
+    setPhotos: async (items) => (await callWebApp(url, 'setPhotos', { items }, { timeoutMs: 5.5 * 60_000 })).results,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
   }, { dryRun: opts['dry-run'], limit });

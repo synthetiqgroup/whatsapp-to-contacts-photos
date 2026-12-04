@@ -93,12 +93,12 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 
 - `termux-job-scheduler` lance un passage **tous les 3 jours** (intervalle fixe, persisté au redémarrage,
   uniquement avec réseau). Pas de logique de rattrapage : un passage raté attend le suivant.
-- Petite pause entre les requêtes WhatsApp (1 s) et entre les écritures Google (2 s).
+- Petite pause entre les requêtes WhatsApp (0,5 s) et entre deux paquets d'écritures Google (2 s).
 - Android impose une période de 15 min minimum (`termux-job-scheduler`, JobScheduler) : utilisé seulement pour les tests.
 - Déroulé d'un passage (`termux/src/sync.js`) : `list` → numéros des fiches sans photo à moi → `onWhatsApp` par lots
   de 50 → photo de profil numéro par numéro, dans l'ordre de chaque fiche, en s'arrêtant au premier qui a une photo
-  (une seule requête par numéro) → **fermeture de WhatsApp** → téléchargement et `setPhoto` pour chaque photo à poser
-  ou à mettre à jour. Une fiche en échec n'arrête pas les autres ; 3 échecs de suite arrêtent le passage.
+  (une seule requête par numéro) → **fermeture de WhatsApp** → téléchargement et `setPhotos` par paquets de 5 photos
+  (un seul aller-retour vers la web app par paquet, ~2,5 s chacun ; paquet découpé si les photos dépassent 4,5 Mo). Une fiche en échec n'arrête pas les autres ; 3 échecs de suite arrêtent le passage.
 - Options : `--dry-run` (rien n'est écrit), `--limit N` (au plus N écritures de photo).
 - Retour arrière et passage du téléphone ne se chevauchent pas : `removeScriptPhotos` prend le verrou de la web app.
 
@@ -147,6 +147,8 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
     marqueur `clientData` du script. Pas de noms ni autres champs.
   - `setPhoto(resourceName, jpegBase64, waPhotoId, sourceNumber)` → `updateContactPhoto`, puis écriture du marqueur
     (`updateContact`, `updatePersonFields=clientData`) ; renvoie l'URL de la nouvelle photo.
+  - `setPhotos(items)` → jusqu'à 10 `setPhoto` en une requête ; un résultat par fiche (`ok`, `url` ou `error`),
+    une fiche en échec n'arrête pas les autres. C'est ce qu'utilise le passage.
   - Le retour arrière n'est **pas** exposé (éditeur uniquement).
 - Historique d'exécution Apps Script = trace des appels.
 - Copie de secours de ce qui doit l'être (URL de la web app, etc.) dans Bitwarden.
@@ -199,7 +201,9 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [x] Chiffrement de la session : `termux-keystore` ne fait que signer. Signature RSA PKCS#1 v1.5 d'un défi fixe → HKDF → clé AES-256-GCM.
       Déterminisme de la signature `SHA256withRSA` vérifié le 2026-12-04 (deux signatures identiques). Implémenté (`termux/src/crypto.js`, `auth-state.js`) et utilisé par l'appairage.
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
-      Stable sur quelques minutes le 2026-12-04 ; à revérifier après plusieurs jours (contact de test laissé en place).
+      Stable sur quelques minutes le 2026-12-04. Contact de test supprimé le 2026-12-04 (le retour arrière aurait retiré
+      sa photo) : la vérification se fait sur les vraies photos — une fiche « script » doit le rester d'un passage à
+      l'autre sur plusieurs jours (`unchanged` stable, aucune fiche qui bascule en `mine`).
 - [x] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
       `CONTACT:default` (initiale), `CONTACT` (assignée), `PROFILE` / `PROFILE:default` en plus. Validé le 2026-12-04 sur 124 contacts.
 - [x] Nom d'appareil réellement affiché par WhatsApp : « Google Chrome (Ubuntu) » (nom personnalisé refusé à l'appairage).

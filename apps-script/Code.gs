@@ -5,6 +5,7 @@
  * People API logic:
  *   - listContacts_()       contacts with their numbers and photo state
  *   - setPhoto_()           sets a WhatsApp photo and writes the clientData marker
+ *   - setPhotos_()          several setPhoto_ in one request
  *   - removeScriptPhotos()  rollback, run by hand from the editor
  *
  * The web app entry point (doPost, request signature check) is in WebApp.gs.
@@ -21,6 +22,7 @@ const E164_RE = /^\+[1-9]\d{7,14}$/;
 const WA_PHOTO_ID_RE = /^[\w.-]{1,64}$/;
 const JPEG_BASE64_PREFIX = '/9j/'; // base64 of the JPEG magic bytes FF D8 FF
 const MAX_PHOTO_BASE64_LENGTH = 5 * 1024 * 1024;
+const MAX_BATCH_ITEMS = 10;
 const ROLLBACK_TIME_BUDGET_MS = 4 * 60 * 1000; // Apps Script stops executions after 6 minutes
 const ROLLBACK_LOCK_WAIT_MS = 60 * 1000;
 
@@ -36,6 +38,8 @@ function handle_(action, params) {
       return { contacts: listContacts_() };
     case 'setPhoto':
       return { url: setPhoto_(params.resourceName, params.jpegBase64, params.waPhotoId, params.sourceNumber) };
+    case 'setPhotos':
+      return { results: setPhotos_(params.items) };
     default:
       throw new Error('Unknown action: ' + action);
   }
@@ -95,6 +99,25 @@ function setPhoto_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
     throw err;
   }
   return photo.url;
+}
+
+/**
+ * Several setPhoto_ in one request (saves one web app round trip per photo).
+ * One failing contact does not stop the others: each item gets { resourceName, ok, url | error }.
+ */
+function setPhotos_(items) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_BATCH_ITEMS) {
+    throw new Error('items must be an array of 1 to ' + MAX_BATCH_ITEMS + ' photos');
+  }
+  return items.map(function (item) {
+    const p = item || {};
+    try {
+      return { resourceName: p.resourceName, ok: true, url: setPhoto_(p.resourceName, p.jpegBase64, p.waPhotoId, p.sourceNumber) };
+    } catch (err) {
+      console.error('setPhoto failed for %s: %s', p.resourceName, errorMessage_(err));
+      return { resourceName: p.resourceName, ok: false, error: errorMessage_(err) };
+    }
+  });
 }
 
 function validateSetPhotoParams_(resourceName, jpegBase64, waPhotoId, sourceNumber) {

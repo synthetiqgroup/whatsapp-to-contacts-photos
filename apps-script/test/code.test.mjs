@@ -137,6 +137,24 @@ test('setPhoto: updates a script photo, sets back a photo I deleted', () => {
   assert.equal(ctx.photoStatus_(db['people/c1']).state, 'script');
 });
 
+test('setPhotos: one request, one result per contact, a failure does not stop the others', () => {
+  contact(1, {});
+  contact(2, { photos: assigned('mine') });
+  contact(3, {});
+  const { results } = ctx.handle_('setPhotos', { items: [
+    { resourceName: 'people/c1', jpegBase64: JPEG, waPhotoId: 'w1', sourceNumber: NUM },
+    { resourceName: 'people/c2', jpegBase64: JPEG, waPhotoId: 'w2', sourceNumber: NUM },
+    { resourceName: 'people/c3', jpegBase64: JPEG, waPhotoId: 'w3', sourceNumber: NUM },
+  ] });
+  assert.deepEqual(clone(results).map((r) => [r.resourceName, r.ok]), [['people/c1', true], ['people/c2', false], ['people/c3', true]]);
+  assert.match(results[1].error, /assigned by me/);
+  assert.equal(ctx.photoStatus_(db['people/c3']).state, 'script');
+  assert.equal(db['people/c2'].photos[0].url, 'mine');
+  for (const items of [undefined, [], Array(11).fill({})]) {
+    assert.throws(() => ctx.handle_('setPhotos', { items }), /1 to 10 photos/);
+  }
+});
+
 test('setPhoto: refuses a photo assigned by me and invalid parameters', () => {
   contact(1, { photos: assigned('m') });
   assert.throws(() => ctx.setPhoto_('people/c1', JPEG, 'w1', NUM), /assigned by me/);

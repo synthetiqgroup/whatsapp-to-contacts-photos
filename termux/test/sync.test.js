@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkJpeg, decide, downloadPhoto, MAX_CONSECUTIVE_FAILURES, runSync } from '../src/sync.js';
+import { BATCH_SIZE, checkJpeg, decide, downloadPhoto, MAX_CONSECUTIVE_FAILURES, runSync } from '../src/sync.js';
 import { appendHistory, formatEntry, readHistory } from '../src/history.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -32,12 +32,18 @@ function fakeWhatsApp(photos) {
 function deps(contacts, wa, overrides = {}) {
   const writes = [];
   const lines = [];
+  const batches = [];
   return {
-    writes, lines,
+    writes, lines, batches,
     listContacts: async () => contacts,
     openWhatsApp: wa.open,
     download: async () => JPEG,
-    setPhoto: async (p) => { assert.equal(wa.closed, true, 'WhatsApp closed before writing'); writes.push(p); },
+    setPhotos: async (items) => {
+      assert.equal(wa.closed, true, 'WhatsApp closed before writing');
+      batches.push(items.length);
+      writes.push(...items);
+      return items.map(() => ({ ok: true }));
+    },
     sleep: async () => {},
     log: (l) => lines.push(l),
     ...overrides,
@@ -101,18 +107,19 @@ test('run: dry run writes nothing and reports the plan', async () => {
 test('run: limit, then a second run does the rest, then nothing to do', async () => {
   const db = Array.from({ length: 5 }, (_, i) => ({ resourceName: `people/c${i}`, numbers: [A], photo: none }));
   const wa = fakeWhatsApp({ [A]: 'a1' });
-  const apply = (d) => (p) => {
+  const apply = (d) => async (items) => items.map((p) => {
     d.writes.push(p);
     db.find((c) => c.resourceName === p.resourceName).photo = script(p.waPhotoId, p.sourceNumber);
-  };
+    return { ok: true };
+  });
   let d = deps(db, wa);
-  d.setPhoto = apply(d);
+  d.setPhotos = apply(d);
   let { counts } = await runSync(d, { limit: 2 });
   assert.equal(counts.set, 2);
   assert.equal(counts.skippedByLimit, 3);
 
   d = deps(db, wa);
-  d.setPhoto = apply(d);
+  d.setPhotos = apply(d);
   ({ counts } = await runSync(d));
   assert.equal(counts.set, 3);
   assert.equal(counts.unchanged, 2);
@@ -127,19 +134,41 @@ test('run: one failure does not stop the others; several in a row stop the run',
   const contacts = Array.from({ length: 6 }, (_, i) => ({ resourceName: `people/c${i}`, numbers: [A], photo: none }));
   const wa = fakeWhatsApp({ [A]: 'a1' });
   let d = deps(contacts, wa, {
-    setPhoto: async (p) => { if (p.resourceName === 'people/c1') throw new Error('boom'); },
+    setPhotos: async (items) => items.map((p) => (p.resourceName === 'people/c1' ? { ok: false, error: 'boom' } : { ok: true })),
   });
   let { counts } = await runSync(d);
   assert.equal(counts.failed, 1);
   assert.equal(counts.set, 5);
   assert.match(d.lines.join('\n'), /Failed for people\/c1: boom/);
 
-  d = deps(contacts, wa, { setPhoto: async () => { throw new Error('busy'); } });
+  d = deps(contacts, wa, { setPhotos: async () => { throw new Error('busy'); } });
   await assert.rejects(runSync(d), (err) => {
     assert.match(err.message, new RegExp(`${MAX_CONSECUTIVE_FAILURES} failures in a row`));
     assert.equal(err.counts.failed, MAX_CONSECUTIVE_FAILURES);
     return true;
   });
+});
+
+test('run: photos are sent in batches, a failed download does not block its batch', async () => {
+  const contacts = Array.from({ length: 12 }, (_, i) => ({ resourceName: `people/c${i}`, numbers: [A], photo: none }));
+  const wa = fakeWhatsApp({ [A]: 'a1' });
+  let downloads = 0;
+  const d = deps(contacts, wa, {
+    download: async () => (++downloads === 2 ? Buffer.from('<html>') : JPEG),
+  });
+  const { counts } = await runSync(d);
+  assert.deepEqual(d.batches, [BATCH_SIZE - 1, BATCH_SIZE, 2]);
+  assert.equal(counts.set, 11);
+  assert.equal(counts.failed, 1);
+  assert.match(d.lines.join('\n'), /Failed for people\/c1: Downloaded photo is not a JPEG/);
+});
+
+test('run: big photos are split into several requests', async () => {
+  const big = Buffer.concat([JPEG, Buffer.alloc(1.5 * 1024 * 1024)]); // ~2 MB of base64 each
+  const contacts = Array.from({ length: 3 }, (_, i) => ({ resourceName: `people/c${i}`, numbers: [A], photo: none }));
+  const d = deps(contacts, fakeWhatsApp({ [A]: 'a1' }), { download: async () => big });
+  await runSync(d);
+  assert.deepEqual(d.batches, [2, 1]);
 });
 
 test('run: WhatsApp is closed even when it fails', async () => {

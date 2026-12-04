@@ -3,8 +3,10 @@
 // Pure orchestration: WhatsApp, Google and downloads are passed in, so it is testable without them.
 
 export const WA_LOOKUP_BATCH = 50;
-export const WA_PAUSE_MS = 1_000; // between two profile photo requests
-export const GOOGLE_PAUSE_MS = 2_000; // between two photo writes
+export const WA_PAUSE_MS = 500; // between two profile photo requests
+export const GOOGLE_PAUSE_MS = 2_000; // between two batches of photo writes
+export const BATCH_SIZE = 5; // photos per web app request
+const MAX_REQUEST_BASE64 = 4.5 * 1024 * 1024; // the web app refuses bodies over 6 MB
 export const MAX_CONSECUTIVE_FAILURES = 3; // then the run stops: something is wrong for every contact
 const MAX_JPEG_BYTES = 3.5 * 1024 * 1024; // Apps Script refuses more than 5 MB of base64
 
@@ -24,14 +26,14 @@ export function decide(photoState, chosen) {
  * @param deps.listContacts   () => [{ resourceName, numbers, photo: { state, waPhotoId?, sourceNumber? } }]
  * @param deps.openWhatsApp   () => { lookup(numbers) => Map(number → jid), fetchPhoto(jid) => { url, id } | null, close() }
  * @param deps.download       (url) => Buffer
- * @param deps.setPhoto       ({ resourceName, jpegBase64, waPhotoId, sourceNumber }) => any
+ * @param deps.setPhotos      ([{ resourceName, jpegBase64, waPhotoId, sourceNumber }]) => [{ ok, error? }] (same order)
  * @param deps.sleep          (ms) => Promise
  * @param deps.log            (line) => void   (never given phone numbers)
  * @param options.dryRun      decide everything, write nothing
  * @param options.limit       at most this many photo writes (set + update)
  */
 export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
-  const { listContacts, openWhatsApp, download, setPhoto, sleep, log } = deps;
+  const { listContacts, openWhatsApp, download, setPhotos, sleep, log } = deps;
   const counts = {
     contacts: 0, mine: 0, noPhoto: 0, kept: 0, unchanged: 0,
     set: 0, updated: 0, failed: 0, skippedByLimit: 0, waRequests: 0,
@@ -91,33 +93,79 @@ export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
     return { counts, planned: actions.map((a) => ({ action: a.action, resourceName: a.contact.resourceName })) };
   }
 
+  const todo = actions.slice(0, limit);
+  counts.skippedByLimit = actions.length - todo.length;
   let consecutiveFailures = 0;
-  let done = 0;
-  for (const { action, contact, chosen } of actions) {
-    if (done >= limit) { counts.skippedByLimit++; continue; }
-    if (done > 0) await sleep(GOOGLE_PAUSE_MS);
-    done++;
-    try {
-      const jpeg = checkJpeg(await download(chosen.url));
-      await setPhoto({
-        resourceName: contact.resourceName,
-        jpegBase64: jpeg.toString('base64'),
-        waPhotoId: String(chosen.id),
-        sourceNumber: chosen.number,
-      });
-      counts[action === 'set' ? 'set' : 'updated']++;
-      consecutiveFailures = 0;
-    } catch (err) {
-      counts.failed++;
-      consecutiveFailures++;
-      log(`Failed for ${contact.resourceName}: ${err.message}`);
-      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-        const left = actions.length - done;
-        throw Object.assign(new Error(`${consecutiveFailures} failures in a row, run stopped (${left} left)`), { counts });
+  let handled = 0;
+  const fail = (contact, message) => {
+    counts.failed++;
+    consecutiveFailures++;
+    log(`Failed for ${contact.resourceName}: ${message}`);
+    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      const left = todo.length - handled;
+      throw Object.assign(new Error(`${consecutiveFailures} failures in a row, run stopped (${left} left)`), { counts });
+    }
+  };
+
+  for (let i = 0; i < todo.length; i += BATCH_SIZE) {
+    if (i > 0) await sleep(GOOGLE_PAUSE_MS);
+    const ready = [];
+    for (const item of todo.slice(i, i + BATCH_SIZE)) {
+      try {
+        const jpeg = checkJpeg(await download(item.chosen.url));
+        ready.push({
+          item,
+          params: {
+            resourceName: item.contact.resourceName,
+            jpegBase64: jpeg.toString('base64'),
+            waPhotoId: String(item.chosen.id),
+            sourceNumber: item.chosen.number,
+          },
+        });
+      } catch (err) {
+        handled++;
+        fail(item.contact, err.message);
       }
+    }
+    for (const group of groupBySize(ready)) {
+      let results;
+      try {
+        results = await setPhotos(group.map((r) => r.params));
+      } catch (err) {
+        results = group.map(() => ({ ok: false, error: err.message }));
+      }
+      group.forEach(({ item }, k) => {
+        handled++;
+        const result = results?.[k];
+        if (result?.ok) {
+          counts[item.action === 'set' ? 'set' : 'updated']++;
+          consecutiveFailures = 0;
+        } else {
+          fail(item.contact, result?.error || 'no result');
+        }
+      });
     }
   }
   return { counts };
+}
+
+/** Splits ready photos into requests that stay under the web app body limit. */
+function groupBySize(ready) {
+  const groups = [];
+  let current = [];
+  let size = 0;
+  for (const r of ready) {
+    const len = r.params.jpegBase64.length;
+    if (current.length > 0 && size + len > MAX_REQUEST_BASE64) {
+      groups.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(r);
+    size += len;
+  }
+  if (current.length > 0) groups.push(current);
+  return groups;
 }
 
 export function checkJpeg(buf) {

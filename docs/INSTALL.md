@@ -341,8 +341,8 @@ Attendu : `ping: {"pong":true,…}` puis `list: N contacts, … photo states {�
 ### 2.7 Passage complet
 
 Un passage : liste des contacts (web app), recherche des photos WhatsApp (seulement pour les fiches sans photo à moi,
-une requête par numéro, 1 s entre deux requêtes), fermeture de WhatsApp, puis envoi des photos à poser ou à mettre à
-jour (2 s entre deux envois). N'affiche jamais de numéro : seulement des nombres et des identifiants de fiche
+une requête par numéro, 0,5 s entre deux requêtes), fermeture de WhatsApp, puis envoi des photos à poser ou à
+mettre à jour, par paquets de 5 (2 s entre deux paquets). N'affiche jamais de numéro : seulement des nombres et des identifiants de fiche
 (`people/c…`). Chaque passage est noté dans le journal chiffré (`history.enc` dans le dossier de données).
 
 Simulation (n'écrit rien dans Contacts) :
