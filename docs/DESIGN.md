@@ -162,7 +162,9 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
         (`<picture id=… url=…>`) captée sur l'événement `CB:iq,,picture` pendant la requête de Baileys
         (qui ajoute lui-même le jeton de confidentialité `tctoken`). Erreurs 404 = pas de photo, 401 = masquée.
       - `onWhatsApp(...numéros E.164)` pour la correspondance des numéros.
-      - Nom affiché dans la demande d'appairage : `${browser[1]} (${browser[0]})` → « Chrome (Termux Contact Photos) ».
+      - Nom affiché dans la demande d'appairage : `${browser[1]} (${browser[0]})`. Avec un nom personnalisé
+        (« Termux Contact Photos »), WhatsApp a refusé le code (« Couldn't link device ») le 2026-12-04 ; essai avec le
+        préréglage standard de Baileys (`Browsers.ubuntu('Chrome')` → « Chrome (Ubuntu) »).
 - [x] `termux-keystore` : EC (256/384/521) et RSA (2048/3072/4096), clés dans le matériel sécurisé, sans authentification
       utilisateur. `sign` lit stdin et écrit la signature brute (ECDSA : DER). Clés `wcp-sign` (EC P-256) et `wcp-session`
       (RSA 2048) créées le 2026-12-04 ; signatures vérifiées hors du téléphone avec la seule clé publique (x, y).

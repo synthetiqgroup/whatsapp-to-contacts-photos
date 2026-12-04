@@ -209,11 +209,19 @@ Attendu : `ℹ fail 0`.
 
 #### Appairage (une seule fois)
 
-Remplacer le numéro par **son propre numéro WhatsApp**, au format international :
+Empêcher Android d'endormir Termux pendant qu'on passe sur WhatsApp pour saisir le code :
+
+```bash
+termux-wake-lock
+```
+
+Remplacer le numéro par **son propre numéro WhatsApp**, au format international, sans le 0 initial :
 
 ```bash
 npm run pair -- +33612345678
 ```
+
+Pour voir le détail des échanges en cas d'échec : `WCP_LOG_LEVEL=info npm run pair -- +33612345678`.
 
 1. Le script dérive la clé de chiffrement depuis le coffre (`wcp-session`) et vérifie qu'elle est stable.
 2. Il affiche un **code d'appairage** à 8 caractères (aussi envoyé en notification).
@@ -221,6 +229,11 @@ npm run pair -- +33612345678
    téléphone à la place** → saisir le code.
 4. Le script affiche `Paired as …`, attend 20 s la synchronisation initiale, enregistre la session chiffrée
    et se déconnecte (sans délier l'appareil).
+5. Libérer la mise en éveil :
+
+   ```bash
+   termux-wake-unlock
+   ```
 
 Noter le nom d'appareil affiché dans **Appareils connectés** (point à valider de `docs/DESIGN.md`).
 

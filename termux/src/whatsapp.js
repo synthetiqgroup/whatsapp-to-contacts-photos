@@ -1,11 +1,15 @@
 // WhatsApp side (Baileys 7): socket, connection, number lookup and profile photos.
-import makeWASocket, { DisconnectReason, getBinaryNodeChild } from 'baileys';
+import makeWASocket, { Browsers, DisconnectReason, getBinaryNodeChild } from 'baileys';
 import pino from 'pino';
 import { isPaired } from './auth-state.js';
 
-// Shown as "Chrome (Termux Contact Photos)" in WhatsApp's pairing request
-// (Baileys sends `${browser[1]} (${browser[0]})`); browser[1] must be a known platform.
-export const BROWSER = ['Termux Contact Photos', 'Chrome', '1.0.0'];
+// Device identity sent to WhatsApp. The pairing request shows `${browser[1]} (${browser[0]})`.
+// With a custom name ("Termux Contact Photos") WhatsApp rejected the pairing code on 2026-12-04
+// ("Couldn't link device", suspected cause), so the default is Baileys' standard Ubuntu/Chrome preset.
+// WCP_BROWSER="Name,Chrome,1.0.0" overrides it, for experiments.
+export const BROWSER = process.env.WCP_BROWSER
+  ? process.env.WCP_BROWSER.split(',').map((s) => s.trim())
+  : Browsers.ubuntu('Chrome');
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const MAX_RESTARTS = 3;
