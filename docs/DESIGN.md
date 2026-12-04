@@ -81,7 +81,8 @@ Hors périmètre : Termux:Widget, Tasker, Termux:GUI (pas sur F-Droid), Termux V
 - Supprime **uniquement les photos posées par le script** (marqueur présent et URL identique à la photo actuelle),
   puis efface les marqueurs. Les photos posées par moi ne sont jamais touchées.
   People API ne sait pas supprimer une entrée `clientData` (liste vide, champ omis ou valeur vide sont ignorés) :
-  « effacer » le marqueur = lui donner la valeur `aucun`, qui n'est pas un marqueur valide.
+  « effacer » le marqueur = lui donner la valeur `none`, qui n'est pas un marqueur valide.
+- Un contact en erreur n'arrête pas les autres (erreur notée dans le journal).
 - Relançable sans risque : si le quota d'écriture People API ou la limite d'exécution Apps Script coupe le traitement,
   une nouvelle exécution reprend là où il en était (seuls les contacts encore marqués sont traités).
 - Irréversible, sauf via Google Contacts → Paramètres → « Annuler les modifications » (jusqu'à 30 jours).
@@ -163,7 +164,7 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 - [ ] Nom d'appareil réellement affiché par WhatsApp.
 - [ ] Quotas People API en écriture depuis Apps Script (une suppression du retour arrière = 2 écritures : photo + marqueur).
 - [x] `clientData` lisible et modifiable via le service People avancé d'Apps Script, invisible dans Google Contacts web
-      (fiche et formulaire de modification). Validé le 2026-12-04. Reste à regarder l'appli Contacts Android.
+      (fiche et formulaire de modification) et dans l'appli Contacts Android. Validé le 2026-12-04.
 
 ## Structure prévue du dépôt
 

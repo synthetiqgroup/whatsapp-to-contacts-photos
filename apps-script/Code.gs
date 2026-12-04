@@ -1,24 +1,31 @@
 /**
- * whatsapp-to-contacts-photos — côté Google (Apps Script).
- * Règles et décisions : docs/DESIGN.md.
+ * whatsapp-to-contacts-photos — Google side (Apps Script).
+ * Rules and decisions: docs/DESIGN.md.
  *
- * Ce fichier contient la logique People API :
- *   - listContacts_()       → contacts avec numéros et état de la photo
- *   - setPhoto_()           → pose une photo WhatsApp + marqueur clientData
- *   - removeScriptPhotos()  → retour arrière, à lancer depuis l'éditeur
+ * People API logic:
+ *   - listContacts_()       contacts with their numbers and photo state
+ *   - setPhoto_()           sets a WhatsApp photo and writes the clientData marker
+ *   - removeScriptPhotos()  rollback, run by hand from the editor
  *
- * La web app (doPost + vérification de signature) viendra dans une étape suivante :
- * tant qu'elle n'existe pas, rien n'est exposé.
+ * The web app (doPost + request signature check) comes in a later step:
+ * until it exists, nothing is exposed.
  */
 
 const MARKER_KEY = 'wa-contact-photo';
-const MARKER_CLEARED = 'aucun';
+// People API cannot delete a clientData entry (an empty list, an omitted field and an empty
+// value are all silently ignored), so a cleared marker is overwritten with this value.
+const MARKER_CLEARED = 'none';
 const PERSON_FIELDS = 'phoneNumbers,photos,clientData';
 const DEFAULT_COUNTRY_CODE = '33';
 const RESOURCE_NAME_RE = /^people\/c\d+$/;
+const E164_RE = /^\+[1-9]\d{7,14}$/;
+const WA_PHOTO_ID_RE = /^[\w.-]{1,64}$/;
+const JPEG_BASE64_PREFIX = '/9j/'; // base64 of the JPEG magic bytes FF D8 FF
+const MAX_PHOTO_BASE64_LENGTH = 5 * 1024 * 1024;
+const ROLLBACK_TIME_BUDGET_MS = 4 * 60 * 1000; // Apps Script stops executions after 6 minutes
 
 /* ------------------------------------------------------------------ */
-/* Actions de l'API (appelées par la future web app)                   */
+/* API actions (called by the future web app)                          */
 /* ------------------------------------------------------------------ */
 
 function handle_(action, params) {
@@ -28,15 +35,16 @@ function handle_(action, params) {
     case 'setPhoto':
       return { url: setPhoto_(params.resourceName, params.jpegBase64, params.waPhotoId, params.sourceNumber) };
     default:
-      throw new Error('Action inconnue : ' + action);
+      throw new Error('Unknown action: ' + action);
   }
 }
 
 /**
- * Contacts du compte ayant au moins un numéro.
- * Pas de nom ni d'autre champ : seulement ce dont Termux a besoin.
- * photo.state : 'none' (aucune photo assignée, ou seulement la photo de profil Google),
- *               'mine' (photo assignée par moi), 'script' (photo posée par le script).
+ * Contacts that have at least one phone number.
+ * No name or other field: only what the phone side needs.
+ * photo.state: 'none'   no assigned photo (only the generated initial or the Google profile photo)
+ *              'mine'   photo assigned by me
+ *              'script' photo set by this script
  */
 function listContacts_() {
   const out = [];
@@ -49,19 +57,14 @@ function listContacts_() {
 }
 
 /**
- * Pose la photo puis écrit le marqueur. Renvoie l'URL de la nouvelle photo Google.
- * Refuse de toucher une photo assignée par moi (règle 3), même si Termux le demande.
+ * Sets the photo, then writes the marker. Returns the URL of the new Google photo.
+ * Refuses to touch a photo assigned by me (rule 3), whatever the caller asks.
  */
 function setPhoto_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
-  if (!RESOURCE_NAME_RE.test(String(resourceName))) throw new Error('resourceName invalide');
-  if (!jpegBase64) throw new Error('Image manquante');
-  if (!waPhotoId) throw new Error('Identifiant de photo WhatsApp manquant');
+  validateSetPhotoParams_(resourceName, jpegBase64, waPhotoId, sourceNumber);
 
-  const before = withRetry_(function () {
-    return People.People.get(resourceName, { personFields: PERSON_FIELDS });
-  });
-  if (photoStatus_(before).state === 'mine') {
-    throw new Error('Photo assignée par moi, on n\'y touche pas : ' + resourceName);
+  if (photoStatus_(getPerson_(resourceName)).state === 'mine') {
+    throw new Error('Photo assigned by me, not touching it: ' + resourceName);
   }
 
   const person = withRetry_(function () {
@@ -70,61 +73,83 @@ function setPhoto_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
   }).person;
 
   const photo = contactPhoto_(person);
-  if (!photo) throw new Error('Photo absente après mise à jour : ' + resourceName);
+  if (!photo) throw new Error('No photo after update: ' + resourceName);
 
   try {
     writeMarker_(person, {
       u: photo.url,
       w: String(waPhotoId),
-      n: String(sourceNumber || ''),
+      n: sourceNumber,
       t: new Date().toISOString(),
     });
   } catch (err) {
-    // Sans marqueur, la photo passerait pour « la mienne » et ne serait plus jamais mise à jour :
-    // on la retire, le prochain passage la reposera.
-    withRetry_(function () { return People.People.deleteContactPhoto(resourceName, {}); });
+    // Without a marker the photo would look like mine and never be updated again:
+    // remove it, the next run will set it again.
+    try {
+      withRetry_(function () { return People.People.deleteContactPhoto(resourceName, {}); });
+    } catch (cleanupErr) {
+      console.error('Could not remove the unmarked photo of %s: %s', resourceName, errorMessage_(cleanupErr));
+    }
     throw err;
   }
   return photo.url;
 }
 
-/* ------------------------------------------------------------------ */
-/* Retour arrière — à lancer à la main depuis l'éditeur (Exécuter)     */
-/* ------------------------------------------------------------------ */
-
-/**
- * Supprime les photos posées par le script (marqueur présent et URL identique) et efface
- * tous les marqueurs. Les photos assignées par moi ne sont jamais touchées.
- * S'arrête avant la limite d'exécution d'Apps Script : relancer jusqu'à « restant : 0 ».
- */
-function removeScriptPhotos() {
-  const deadline = Date.now() + 5 * 60 * 1000;
-  let removed = 0, cleared = 0, remaining = 0;
-
-  forEachConnection_(function (person) {
-    if (!readMarker_(person)) return;
-    if (Date.now() > deadline) { remaining++; return; }
-
-    let current = person;
-    if (photoStatus_(person).state === 'script') {
-      current = withRetry_(function () {
-        return People.People.deleteContactPhoto(person.resourceName, { personFields: PERSON_FIELDS });
-      }).person;
-      removed++;
-    }
-    writeMarker_(current, null);
-    cleared++;
-  });
-
-  console.log('Photos supprimées : %s · marqueurs effacés : %s · restant : %s', removed, cleared, remaining);
-  if (remaining > 0) console.log('Limite de temps atteinte : relancer removeScriptPhotos.');
+function validateSetPhotoParams_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
+  if (!RESOURCE_NAME_RE.test(String(resourceName))) throw new Error('Invalid resourceName');
+  if (typeof jpegBase64 !== 'string' || jpegBase64.indexOf(JPEG_BASE64_PREFIX) !== 0) {
+    throw new Error('Photo must be a base64-encoded JPEG');
+  }
+  if (jpegBase64.length > MAX_PHOTO_BASE64_LENGTH) throw new Error('Photo too large');
+  if (!WA_PHOTO_ID_RE.test(String(waPhotoId))) throw new Error('Invalid WhatsApp photo id');
+  if (!E164_RE.test(String(sourceNumber))) throw new Error('Invalid source number');
 }
 
 /* ------------------------------------------------------------------ */
-/* Photos et marqueur                                                  */
+/* Rollback — run by hand from the editor (Run button)                 */
 /* ------------------------------------------------------------------ */
 
-/** Photo assignée à la fiche (source CONTACT), en ignorant l'initiale générée et la photo de profil Google. */
+/**
+ * Removes the photos set by the script (marker present and same URL) and clears every marker.
+ * Photos assigned by me are never touched. One failing contact does not stop the others.
+ * Stops before the Apps Script time limit: run again until "remaining: 0 · failed: 0".
+ */
+function removeScriptPhotos() {
+  const deadline = Date.now() + ROLLBACK_TIME_BUDGET_MS;
+  const counts = { removed: 0, cleared: 0, failed: 0, remaining: 0 };
+
+  forEachConnection_(function (listed) {
+    if (!readMarker_(listed)) return;
+    if (Date.now() > deadline) { counts.remaining++; return; }
+    try {
+      // Re-read: list results can lag behind recent writes (stale etag or marker).
+      let person = getPerson_(listed.resourceName);
+      if (!readMarker_(person)) return;
+      if (photoStatus_(person).state === 'script') {
+        person = withRetry_(function () {
+          return People.People.deleteContactPhoto(person.resourceName, { personFields: PERSON_FIELDS });
+        }).person;
+        counts.removed++;
+      }
+      writeMarker_(person, null);
+      counts.cleared++;
+    } catch (err) {
+      counts.failed++;
+      console.error('Rollback failed for %s: %s', listed.resourceName, errorMessage_(err));
+    }
+  });
+
+  console.log('Photos removed: %s · markers cleared: %s · failed: %s · remaining: %s',
+    counts.removed, counts.cleared, counts.failed, counts.remaining);
+  if (counts.remaining > 0 || counts.failed > 0) console.log('Not finished: run removeScriptPhotos again.');
+  return counts;
+}
+
+/* ------------------------------------------------------------------ */
+/* Photos and marker                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Photo assigned to the contact (source CONTACT), ignoring the generated initial and the Google profile photo. */
 function contactPhoto_(person) {
   return (person.photos || []).find(function (p) {
     return !p.default && p.metadata && p.metadata.source && p.metadata.source.type === 'CONTACT';
@@ -141,31 +166,42 @@ function photoStatus_(person) {
   return { state: 'mine' };
 }
 
-/** Compare deux URL de photo Google en ignorant le suffixe de taille (=s100, =s1600…). */
+/** Compares two Google photo URLs, ignoring the size suffix (=s100, =s1600…). */
 function samePhotoUrl_(a, b) {
   if (!a || !b) return false;
   const strip = function (u) { return String(u).replace(/=[^/]*$/, ''); };
   return strip(a) === strip(b);
 }
 
+/** The marker object, or null when absent, cleared or unreadable. */
 function readMarker_(person) {
   const entry = (person.clientData || []).find(function (d) { return d.key === MARKER_KEY; });
   if (!entry) return null;
   try {
-    const m = JSON.parse(entry.value);
-    return m && typeof m === 'object' && m.u ? m : null;
+    const marker = JSON.parse(entry.value);
+    return marker && typeof marker === 'object' && marker.u ? marker : null;
   } catch (err) {
     return null;
   }
 }
 
-/** Remplace le marqueur (ou l'efface si marker est null) en conservant le clientData des autres applis. */
+/**
+ * Replaces the marker (or clears it when marker is null), keeping other apps' clientData.
+ * On an etag conflict (contact changed in between), re-reads the contact and tries once more.
+ */
 function writeMarker_(person, marker) {
+  try {
+    return updateMarker_(person, marker);
+  } catch (err) {
+    if (!/etag/i.test(errorMessage_(err))) throw err;
+    return updateMarker_(getPerson_(person.resourceName), marker);
+  }
+}
+
+function updateMarker_(person, marker) {
   const data = (person.clientData || [])
     .filter(function (d) { return d.key !== MARKER_KEY; })
     .map(function (d) { return { key: d.key, value: d.value }; });
-  // People API n'efface pas une entrée clientData (liste vide, champ omis ou valeur vide : ignorés).
-  // Pour « effacer » le marqueur, on écrit une valeur qui n'est pas un marqueur valide.
   data.push({ key: MARKER_KEY, value: marker ? JSON.stringify(marker) : MARKER_CLEARED });
 
   return withRetry_(function () {
@@ -177,10 +213,10 @@ function writeMarker_(person, marker) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Numéros                                                             */
+/* Phone numbers                                                       */
 /* ------------------------------------------------------------------ */
 
-/** Numéros en E.164, dans l'ordre de la fiche, sans doublon. */
+/** E.164 numbers, in the contact's order, without duplicates. */
 function phoneNumbers_(person) {
   const seen = {};
   const out = [];
@@ -192,8 +228,8 @@ function phoneNumbers_(person) {
 }
 
 /**
- * E.164 ou null. Google fournit souvent canonicalForm ; sinon :
- * 00… → +…, 0X… → +33X…, 9 chiffres nus → +33…. Le reste est jugé ambigu et ignoré.
+ * E.164 or null. Google often provides canonicalForm; otherwise:
+ * 00… → +…, 0X… → +33X…, 9 bare digits → +33…. Anything else is ambiguous and ignored.
  */
 function normalizeNumber_(raw) {
   if (!raw) return null;
@@ -201,12 +237,18 @@ function normalizeNumber_(raw) {
   if (s.indexOf('00') === 0) s = '+' + s.slice(2);
   else if (s.indexOf('0') === 0) s = '+' + DEFAULT_COUNTRY_CODE + s.slice(1);
   else if (/^\d{9}$/.test(s)) s = '+' + DEFAULT_COUNTRY_CODE + s;
-  return /^\+[1-9]\d{7,14}$/.test(s) ? s : null;
+  return E164_RE.test(s) ? s : null;
 }
 
 /* ------------------------------------------------------------------ */
-/* Outils                                                              */
+/* Helpers                                                             */
 /* ------------------------------------------------------------------ */
+
+function getPerson_(resourceName) {
+  return withRetry_(function () {
+    return People.People.get(resourceName, { personFields: PERSON_FIELDS });
+  });
+}
 
 function forEachConnection_(fn) {
   let pageToken;
@@ -223,16 +265,21 @@ function forEachConnection_(fn) {
   } while (pageToken);
 }
 
-/** Réessaie sur dépassement de quota ou erreur serveur passagère (attente 5 s, 10 s, 20 s, 40 s). */
+const RETRYABLE_ERROR_RE =
+  /\b(429|500|502|503|504)\b|RESOURCE_EXHAUSTED|UNAVAILABLE|quota exceeded|rate limit|backend error|internal error|currently unavailable|try again later/i;
+
+/** Retries on quota or transient server errors (waits 5 s, 10 s, 20 s, 40 s). */
 function withRetry_(fn) {
   for (let attempt = 1; ; attempt++) {
     try {
       return fn();
     } catch (err) {
-      const msg = String((err && err.message) || err);
-      const retryable = /429|RESOURCE_EXHAUSTED|quota|rate limit|500|502|503|backend error/i.test(msg);
-      if (!retryable || attempt >= 5) throw err;
+      if (!RETRYABLE_ERROR_RE.test(errorMessage_(err)) || attempt >= 5) throw err;
       Utilities.sleep(5000 * Math.pow(2, attempt - 1));
     }
   }
+}
+
+function errorMessage_(err) {
+  return String((err && err.message) || err);
 }

@@ -1,5 +1,5 @@
-// Tests locaux de apps-script/Code.gs contre un faux service People.
-// Lancer : node --test apps-script/test/
+// Local tests of apps-script/Code.gs against a fake People service.
+// Run: node --test apps-script/test/
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,48 +7,52 @@ import vm from 'node:vm';
 
 const code = readFileSync(new URL('../Code.gs', import.meta.url), 'utf8');
 
-let db, ctx, n, logs;
+const JPEG = '/9j/4AAQ';
+const NUM = '+33600000001';
+
+let db, ctx, n, logs, errors;
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+/** Fake People API, mimicking the behaviour observed on a real account (2026-12-04). */
 function fakePeople() {
   const bump = (rn) => { db[rn].etag = 'e' + (++n); };
-  return {
-    People: {
-      get: (rn) => clone(db[rn]),
-      updateContactPhoto: (body, rn) => {
-        bump(rn);
-        db[rn].photos = [{ url: `https://lh3.googleusercontent.com/contacts/P${n}=s100`, metadata: { source: { type: 'CONTACT' } } }];
-        return { person: clone(db[rn]) };
-      },
-      deleteContactPhoto: (rn) => { bump(rn); db[rn].photos = []; return { person: clone(db[rn]) }; },
-      updateContact: (body, rn, opts) => {
-        assert.equal(opts.updatePersonFields, 'clientData');
-        if (body.etag !== db[rn].etag) throw new Error('etag périmé');
-        bump(rn);
-        // Comme Google (constaté) : liste vide, champ omis ou entrée à valeur vide → ignorés.
-        const kept = (body.clientData || []).filter((d) => d.value !== '');
-        if (kept.length) db[rn].clientData = kept;
-        return clone(db[rn]);
-      },
-      Connections: {
-        list: (who, opts) => {
-          const all = Object.values(db).map(clone);
-          const start = opts.pageToken ? Number(opts.pageToken) : 0;
-          const size = 2; // petites pages pour tester la pagination
-          const next = start + size < all.length ? String(start + size) : undefined;
-          return { connections: all.slice(start, start + size), nextPageToken: next };
-        },
+  const people = {
+    get: (rn) => clone(db[rn]),
+    updateContactPhoto: (body, rn) => {
+      bump(rn);
+      db[rn].photos = [{ url: `https://lh3.googleusercontent.com/contacts/P${n}=s100`, metadata: { source: { type: 'CONTACT' } } }];
+      return { person: clone(db[rn]) };
+    },
+    deleteContactPhoto: (rn) => { bump(rn); db[rn].photos = []; return { person: clone(db[rn]) }; },
+    updateContact: (body, rn, opts) => {
+      assert.equal(opts.updatePersonFields, 'clientData');
+      if (body.etag !== db[rn].etag) throw new Error('Request person.etag is different than the current person.etag');
+      bump(rn);
+      // Observed: an empty list, an omitted field or an empty value deletes nothing.
+      const kept = (body.clientData || []).filter((d) => d.value !== '');
+      if (kept.length) db[rn].clientData = kept;
+      return clone(db[rn]);
+    },
+    Connections: {
+      list: (who, opts) => {
+        const all = Object.values(db).map(clone);
+        const start = opts.pageToken ? Number(opts.pageToken) : 0;
+        const size = 2; // small pages to exercise pagination
+        const next = start + size < all.length ? String(start + size) : undefined;
+        return { connections: all.slice(start, start + size), nextPageToken: next };
       },
     },
   };
+  return { People: people };
 }
 
 beforeEach(() => {
-  db = {}; n = 0; logs = [];
+  db = {}; n = 0; logs = []; errors = [];
+  const fmt = (f, a) => a.reduce((s, x) => s.replace('%s', x), String(f));
   ctx = vm.createContext({
     People: fakePeople(),
     Utilities: { sleep() {} },
-    console: { log: (fmt, ...a) => logs.push(a.reduce((s, x) => s.replace('%s', x), String(fmt))) },
+    console: { log: (f, ...a) => logs.push(fmt(f, a)), error: (f, ...a) => errors.push(fmt(f, a)) },
   });
   vm.runInContext(code, ctx);
 });
@@ -56,10 +60,11 @@ beforeEach(() => {
 const contact = (id, extra) => {
   db[`people/c${id}`] = { resourceName: `people/c${id}`, etag: 'e0', ...extra };
 };
-const marked = (url, w = 'w', num = '+33600000001') =>
+const marked = (url, w = 'w', num = NUM) =>
   [{ key: 'wa-contact-photo', value: JSON.stringify({ u: url, w, n: num }) }];
+const assigned = (url) => [{ url, metadata: { source: { type: 'CONTACT' } } }];
 
-test('normalisation des numéros', () => {
+test('phone number normalization', () => {
   const N = ctx.normalizeNumber_;
   assert.equal(N('06 12 34 56 78'), '+33612345678');
   assert.equal(N('06.12.34.56.78'), '+33612345678');
@@ -71,33 +76,33 @@ test('normalisation des numéros', () => {
   assert.equal(N(''), null);
 });
 
-test('numéros : ordre de la fiche, canonicalForm prioritaire, sans doublon', () => {
+test('numbers: contact order, canonicalForm first, no duplicates', () => {
   contact(1, { phoneNumbers: [
     { value: '07 00 00 00 02' },
-    { value: 'n importe quoi', canonicalForm: '+33600000001' },
+    { value: 'garbage', canonicalForm: NUM },
     { value: '+33 7 00 00 00 02' },
   ] });
-  assert.deepEqual([...ctx.phoneNumbers_(db['people/c1'])], ['+33700000002', '+33600000001']);
+  assert.deepEqual([...ctx.phoneNumbers_(db['people/c1'])], ['+33700000002', NUM]);
 });
 
-test('état de la photo : aucune, initiale, profil Google, la mienne, celle du script', () => {
+test('photo state: none, initial, Google profile, mine, script', () => {
   const S = (p) => ctx.photoStatus_(p).state;
   assert.equal(S({}), 'none');
   assert.equal(S({ photos: [{ url: 'x', default: true, metadata: { source: { type: 'CONTACT' } } }] }), 'none');
   assert.equal(S({ photos: [{ url: 'x', metadata: { source: { type: 'PROFILE' } } }] }), 'none');
-  assert.equal(S({ photos: [{ url: 'x', metadata: { source: { type: 'CONTACT' } } }] }), 'mine');
-  assert.equal(S({ photos: [{ url: 'u=s100', metadata: { source: { type: 'CONTACT' } } }], clientData: marked('u=s100') }), 'script');
-  // Taille différente dans l'URL : même photo.
-  assert.equal(S({ photos: [{ url: 'u=s1600', metadata: { source: { type: 'CONTACT' } } }], clientData: marked('u=s100') }), 'script');
-  // Marqueur périmé (photo remplacée par moi) : la mienne.
-  assert.equal(S({ photos: [{ url: 'autre=s100', metadata: { source: { type: 'CONTACT' } } }], clientData: marked('u=s100') }), 'mine');
-  // Marqueur illisible : ignoré.
-  assert.equal(S({ photos: [{ url: 'u', metadata: { source: { type: 'CONTACT' } } }], clientData: [{ key: 'wa-contact-photo', value: '{' }] }), 'mine');
-  assert.equal(S({ photos: [{ url: 'u', metadata: { source: { type: 'CONTACT' } } }], clientData: [{ key: 'wa-contact-photo', value: '{}' }] }), 'mine');
-  assert.equal(S({ photos: [{ url: 'u', metadata: { source: { type: 'CONTACT' } } }], clientData: [{ key: 'wa-contact-photo', value: 'aucun' }] }), 'mine');
+  assert.equal(S({ photos: assigned('x') }), 'mine');
+  assert.equal(S({ photos: assigned('u=s100'), clientData: marked('u=s100') }), 'script');
+  // Different size suffix: same photo.
+  assert.equal(S({ photos: assigned('u=s1600'), clientData: marked('u=s100') }), 'script');
+  // Stale marker (photo replaced by me): mine.
+  assert.equal(S({ photos: assigned('other=s100'), clientData: marked('u=s100') }), 'mine');
+  // Unreadable or cleared markers are ignored.
+  for (const value of ['{', '{}', 'none', 'aucun', '']) {
+    assert.equal(S({ photos: assigned('u'), clientData: [{ key: 'wa-contact-photo', value }] }), 'mine', value);
+  }
 });
 
-test('liste : contacts avec numéro seulement, pagination, aucun nom renvoyé', () => {
+test('list: contacts with a number only, pagination, no name returned', () => {
   contact(1, { names: [{ givenName: 'Secret' }], phoneNumbers: [{ value: '0600000001' }] });
   contact(2, { phoneNumbers: [] });
   contact(3, { phoneNumbers: [{ value: '0600000003' }] });
@@ -107,66 +112,111 @@ test('liste : contacts avec numéro seulement, pagination, aucun nom renvoyé', 
   assert.ok(!JSON.stringify(list).includes('Secret'));
 });
 
-test('setPhoto : pose la photo et le marqueur, garde le clientData des autres applis', () => {
-  contact(1, { photos: [{ url: 'g', metadata: { source: { type: 'PROFILE' } } }], clientData: [{ key: 'autre', value: 'garde' }] });
-  const url = ctx.setPhoto_('people/c1', 'AAA', 'w1', '+33600000001');
+test('setPhoto: sets photo and marker, keeps other apps\' clientData', () => {
+  contact(1, { photos: [{ url: 'g', metadata: { source: { type: 'PROFILE' } } }], clientData: [{ key: 'other', value: 'keep' }] });
+  const url = ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
   const p = db['people/c1'];
   assert.equal(ctx.photoStatus_(p).state, 'script');
   assert.equal(ctx.photoStatus_(p).waPhotoId, 'w1');
-  assert.equal(JSON.parse(p.clientData.find((d) => d.key === 'wa-contact-photo').value).u, url);
-  assert.ok(p.clientData.some((d) => d.key === 'autre' && d.value === 'garde'));
+  assert.equal(ctx.photoStatus_(p).sourceNumber, NUM);
+  assert.equal(ctx.readMarker_(p).u, url);
+  assert.ok(p.clientData.some((d) => d.key === 'other' && d.value === 'keep'));
 });
 
-test('setPhoto : met à jour une photo du script, remet une photo supprimée', () => {
+test('setPhoto: updates a script photo, sets back a photo I deleted', () => {
   contact(1, {});
-  ctx.setPhoto_('people/c1', 'AAA', 'w1', '+33600000001');
-  ctx.setPhoto_('people/c1', 'AAA', 'w2', '+33600000002');
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
+  ctx.setPhoto_('people/c1', JPEG, 'w2', '+33600000002');
   assert.equal(ctx.photoStatus_(db['people/c1']).waPhotoId, 'w2');
   assert.equal(db['people/c1'].clientData.filter((d) => d.key === 'wa-contact-photo').length, 1);
-  db['people/c1'].photos = []; // supprimée par moi dans Contacts
+  db['people/c1'].photos = []; // deleted by me in Contacts
   assert.equal(ctx.photoStatus_(db['people/c1']).state, 'none');
-  ctx.setPhoto_('people/c1', 'AAA', 'w2', '+33600000002');
+  ctx.setPhoto_('people/c1', JPEG, 'w2', '+33600000002');
   assert.equal(ctx.photoStatus_(db['people/c1']).state, 'script');
 });
 
-test('setPhoto : refuse une photo assignée par moi et les paramètres invalides', () => {
-  contact(1, { photos: [{ url: 'm', metadata: { source: { type: 'CONTACT' } } }] });
-  assert.throws(() => ctx.setPhoto_('people/c1', 'AAA', 'w1', ''), /assignée par moi/);
+test('setPhoto: refuses a photo assigned by me and invalid parameters', () => {
+  contact(1, { photos: assigned('m') });
+  assert.throws(() => ctx.setPhoto_('people/c1', JPEG, 'w1', NUM), /assigned by me/);
   assert.equal(db['people/c1'].photos[0].url, 'm');
-  assert.throws(() => ctx.setPhoto_('people/../c1', 'AAA', 'w1', ''), /resourceName invalide/);
-  assert.throws(() => ctx.setPhoto_('people/c1', '', 'w1', ''), /Image manquante/);
-  assert.throws(() => ctx.setPhoto_('people/c1', 'AAA', '', ''), /Identifiant/);
+  contact(2, {});
+  assert.throws(() => ctx.setPhoto_('people/../c2', JPEG, 'w1', NUM), /Invalid resourceName/);
+  assert.throws(() => ctx.setPhoto_('people/c2', '', 'w1', NUM), /base64-encoded JPEG/);
+  assert.throws(() => ctx.setPhoto_('people/c2', 'iVBORw0KGgo', 'w1', NUM), /base64-encoded JPEG/);
+  assert.throws(() => ctx.setPhoto_('people/c2', JPEG + 'A'.repeat(6 * 1024 * 1024), 'w1', NUM), /too large/);
+  assert.throws(() => ctx.setPhoto_('people/c2', JPEG, '', NUM), /photo id/);
+  assert.throws(() => ctx.setPhoto_('people/c2', JPEG, 'a b', NUM), /photo id/);
+  assert.throws(() => ctx.setPhoto_('people/c2', JPEG, 'w1', '0600000001'), /source number/);
+  assert.equal(n, 0, 'no write on invalid input');
 });
 
-test('setPhoto : si le marqueur échoue, la photo est retirée', () => {
+test('setPhoto: if the marker cannot be written, the photo is removed', () => {
   contact(1, {});
-  ctx.People.People.updateContact = () => { throw new Error('refusé'); };
-  assert.throws(() => ctx.setPhoto_('people/c1', 'AAA', 'w1', ''), /refusé/);
+  ctx.People.People.updateContact = () => { throw new Error('denied'); };
+  assert.throws(() => ctx.setPhoto_('people/c1', JPEG, 'w1', NUM), /denied/);
   assert.equal(ctx.photoStatus_(db['people/c1']).state, 'none');
 });
 
-test('retour arrière : seulement les photos du script, tous les marqueurs effacés', () => {
+test('setPhoto: original error kept even if the cleanup fails too', () => {
   contact(1, {});
-  contact(2, { photos: [{ url: 'mienne', metadata: { source: { type: 'CONTACT' } } }] });
-  contact(3, { photos: [{ url: 'mienne3', metadata: { source: { type: 'CONTACT' } } }], clientData: [...marked('ancienne'), { key: 'autre', value: 'garde' }] });
-  ctx.setPhoto_('people/c1', 'AAA', 'w1', '');
+  ctx.People.People.updateContact = () => { throw new Error('denied'); };
+  ctx.People.People.deleteContactPhoto = () => { throw new Error('cleanup failed'); };
+  assert.throws(() => ctx.setPhoto_('people/c1', JPEG, 'w1', NUM), /denied/);
+  assert.match(errors[0], /Could not remove the unmarked photo of people\/c1: cleanup failed/);
+});
+
+test('marker: retries once with a fresh contact on an etag conflict', () => {
+  contact(1, { clientData: marked('old') });
+  const stale = clone(db['people/c1']);
+  db['people/c1'].etag = 'changed-elsewhere';
+  ctx.writeMarker_(stale, null);
+  assert.equal(ctx.readMarker_(db['people/c1']), null);
+});
+
+test('rollback: only script photos, every marker cleared, safe to run again', () => {
+  contact(1, {});
+  contact(2, { photos: assigned('mine') });
+  contact(3, { photos: assigned('mine3'), clientData: [...marked('old'), { key: 'other', value: 'keep' }] });
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
   ctx.removeScriptPhotos();
   assert.equal(ctx.photoStatus_(db['people/c1']).state, 'none');
-  assert.deepEqual(clone(db['people/c1'].clientData), [{ key: 'wa-contact-photo', value: 'aucun' }]);
-  assert.equal(ctx.readMarker_(db['people/c1']), null);
-  assert.equal(db['people/c2'].photos[0].url, 'mienne');
-  assert.equal(db['people/c3'].photos[0].url, 'mienne3');
-  assert.deepEqual(clone(db['people/c3'].clientData), [{ key: 'autre', value: 'garde' }, { key: 'wa-contact-photo', value: 'aucun' }]);
-  assert.match(logs.at(-1), /supprimées : 1 · marqueurs effacés : 2 · restant : 0/);
-  ctx.removeScriptPhotos(); // relance : plus rien à faire
-  assert.match(logs.at(-1), /supprimées : 0 · marqueurs effacés : 0 · restant : 0/);
+  assert.deepEqual(clone(db['people/c1'].clientData), [{ key: 'wa-contact-photo', value: 'none' }]);
+  assert.equal(db['people/c2'].photos[0].url, 'mine');
+  assert.equal(db['people/c3'].photos[0].url, 'mine3');
+  assert.deepEqual(clone(db['people/c3'].clientData), [{ key: 'other', value: 'keep' }, { key: 'wa-contact-photo', value: 'none' }]);
+  assert.match(logs.at(-1), /removed: 1 · markers cleared: 2 · failed: 0 · remaining: 0/);
+  ctx.removeScriptPhotos();
+  assert.match(logs.at(-1), /removed: 0 · markers cleared: 0 · failed: 0 · remaining: 0/);
 });
 
-test('withRetry_ : réessaie sur quota, abandonne sur autre erreur', () => {
+test('rollback: one failing contact does not stop the others', () => {
+  contact(1, {});
+  contact(2, {});
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
+  ctx.setPhoto_('people/c2', JPEG, 'w2', NUM);
+  const realDelete = ctx.People.People.deleteContactPhoto;
+  ctx.People.People.deleteContactPhoto = (rn, o) => {
+    if (rn === 'people/c1') throw new Error('boom');
+    return realDelete(rn, o);
+  };
+  ctx.removeScriptPhotos();
+  assert.equal(ctx.photoStatus_(db['people/c1']).state, 'script');
+  assert.equal(ctx.photoStatus_(db['people/c2']).state, 'none');
+  assert.match(errors[0], /Rollback failed for people\/c1: boom/);
+  assert.match(logs.at(-2), /failed: 1/);
+  assert.match(logs.at(-1), /run removeScriptPhotos again/);
+});
+
+test('withRetry_: retries quota and server errors, gives up on others', () => {
+  for (const msg of ['429 RESOURCE_EXHAUSTED', 'Quota exceeded for quota metric', 'Internal error encountered.', 'HTTP 503']) {
+    let calls = 0;
+    assert.equal(ctx.withRetry_(() => { if (++calls < 3) throw new Error(msg); return 'ok'; }), 'ok', msg);
+    assert.equal(calls, 3);
+  }
   let calls = 0;
-  assert.equal(ctx.withRetry_(() => { if (++calls < 3) throw new Error('429 RESOURCE_EXHAUSTED'); return 'ok'; }), 'ok');
-  assert.equal(calls, 3);
-  calls = 0;
-  assert.throws(() => ctx.withRetry_(() => { calls++; throw new Error('Not found'); }), /Not found/);
+  assert.throws(() => ctx.withRetry_(() => { calls++; throw new Error('Requested entity was not found.'); }), /not found/);
   assert.equal(calls, 1);
+  calls = 0;
+  assert.throws(() => ctx.withRetry_(() => { calls++; throw new Error('HTTP 503'); }), /503/);
+  assert.equal(calls, 5);
 });
