@@ -403,7 +403,15 @@ Periodic run with `termux-job-scheduler` (survives reboots, only with a network)
 npm run schedule -- 3d
 ```
 
-Other forms: `15m`, `12h`; `npm run schedule -- status` (scheduled job); `npm run schedule -- off` (stop).
+Other forms: `15m`, `12h`; `npm run schedule -- off` (stop).
+
+```bash
+npm run schedule -- status
+```
+
+Shows the job and its interval, the last run, and an estimate of the next one (last scheduled run + interval:
+Android does not give the exact time and may delay it while the phone sleeps). "overdue" means more than one interval
+late: check the network, that Termux and Termux:API were not force-stopped, and the end of `run.log`.
 
 Termux does not need to stay open (swiping it away from recent apps is fine). But **Force stop** on Termux or
 Termux:API cancels the job: schedule it again. After a reboot, the phone must be unlocked once before

@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // Periodic run with termux-job-scheduler (Android JobScheduler: survives reboots, runs only with network).
 // Usage: npm run schedule -- 3d | 15m | 12h | off | status
+// status: the job, the last run and an estimate of the next one (Android does not give it).
 // Android does not allow a period shorter than 15 minutes.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { deriveSessionKey } from '../src/crypto.js';
+import { readHistory } from '../src/history.js';
+import { describeSchedule, parsePendingPeriod } from '../src/schedule-status.js';
 
 const JOB_ID = '4217'; // arbitrary, fixed: scheduling again replaces the previous job
 const SCRIPT = fileURLToPath(new URL('./scheduled-run.sh', import.meta.url));
@@ -15,7 +19,9 @@ const scheduler = (args) => execFileSync('termux-job-scheduler', args, { encodin
 
 try {
   if (arg === 'status') {
-    console.log(scheduler(['--pending']) || 'No scheduled job.');
+    const periodMs = parsePendingPeriod(scheduler(['--pending']), JOB_ID);
+    const entries = periodMs === null ? [] : await deriveSessionKey().then(readHistory).catch(() => null);
+    for (const line of describeSchedule({ periodMs, entries })) console.log(line);
   } else if (arg === 'off') {
     console.log(scheduler(['--cancel', '--job-id', JOB_ID]) || 'Cancelled.');
   } else {
