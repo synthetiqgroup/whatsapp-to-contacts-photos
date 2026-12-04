@@ -155,8 +155,12 @@ Un attaquant capable de voler la session depuis le téléphone a déjà des prob
 ## Points à valider pendant l'implémentation
 
 - [ ] Baileys 7.0.1 : `requestPairingCode`, requête brute de photo de profil pour récupérer l'identifiant, `onWhatsApp` pour la correspondance des numéros.
-- [ ] `termux-keystore` : algorithmes disponibles (EC / RSA) et format de signature ; vérification côté Apps Script (pas de vérification ECDSA/RSA native → bibliothèque JS embarquée, ex. jsrsasign).
-- [ ] Chiffrement de la session : `termux-keystore` ne fait que signer. Piste : signature RSA PKCS#1 v1.5 (déterministe) d'un défi fixe → HKDF → clé AES-256-GCM. À valider.
+- [x] `termux-keystore` : EC (256/384/521) et RSA (2048/3072/4096), clés dans le matériel sécurisé, sans authentification
+      utilisateur. `sign` lit stdin et écrit la signature brute (ECDSA : DER). Clés `wcp-sign` (EC P-256) et `wcp-session`
+      (RSA 2048) créées le 2026-12-04 ; signatures vérifiées hors du téléphone avec la seule clé publique (x, y).
+- [ ] Vérification ECDSA P-256 côté Apps Script (pas de vérification native → bibliothèque JS embarquée, ex. jsrsasign).
+- [ ] Chiffrement de la session : `termux-keystore` ne fait que signer. Signature RSA PKCS#1 v1.5 d'un défi fixe → HKDF → clé AES-256-GCM.
+      Déterminisme de la signature `SHA256withRSA` vérifié le 2026-12-04 (deux signatures identiques). Reste à l'implémenter.
 - [ ] Stabilité de l'URL de photo Google entre deux lectures (sert à reconnaître les photos posées par le script).
       Stable sur quelques minutes le 2026-12-04 ; à revérifier après plusieurs jours (contact de test laissé en place).
 - [x] Sources de photo renvoyées par `people.connections.list` (`personFields=photos,clientData`) sur des contacts réels :
