@@ -11,12 +11,40 @@
  *   6. testDeleteContact()   deletes the test contact
  *
  * Bonus: replace the test contact's photo by hand in Contacts, then testReread() → state "mine".
+ *
+ * photoOrigins()  read-only: every contact whose Google data holds a real (non-generated) photo, with the
+ *                 photo's source (CONTACT = assigned to the contact, PROFILE = the person's own Google profile)
+ *                 and the script's view of it. Names are printed to the execution log only.
  */
 
 const TEST_PROPERTY = 'TEST_CONTACT';
 const TEST_URL_PROPERTY = 'TEST_CONTACT_URL';
 const TEST_NAME = 'ZZ test whatsapp-to-contacts-photos';
 const TEST_NUMBER = '+33600000000';
+
+function photoOrigins() {
+  let pageToken;
+  let count = 0;
+  do {
+    const res = People.People.Connections.list('people/me', {
+      personFields: 'names,photos,clientData', pageSize: 1000, pageToken: pageToken,
+    });
+    (res.connections || []).forEach(function (person) {
+      const real = (person.photos || []).filter(function (p) { return !p.default; });
+      if (real.length === 0) return;
+      count++;
+      const name = (person.names && person.names[0] && person.names[0].displayName) || person.resourceName;
+      const sources = real.map(function (p) {
+        const src = (p.metadata && p.metadata.source) || {};
+        return (src.type || '?') + (src.type === 'PROFILE' ? ' (Google profile of the person)' : '') +
+          (p.metadata && p.metadata.primary ? ', primary' : '');
+      });
+      console.log('%s: %s → script sees: %s', name, sources.join(' | '), photoStatus_(person).state);
+    });
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  console.log('%s contacts with a real photo in Google data', count);
+}
 
 function diagnose() {
   const stats = {
