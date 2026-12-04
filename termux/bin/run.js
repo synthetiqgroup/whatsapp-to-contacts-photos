@@ -49,13 +49,14 @@ if (versionWarning) {
 const record = () => (key ? saveEntry(key, entry).catch((err) => log(`Could not write the history: ${err.message}`)) : null);
 let key;
 let release;
+let url;
 try {
   await ensureDataDir();
   key = await deriveSessionKey();
   await record();
   release = await acquireLock();
   if (await markInterrupted(key, entry.id)) log('An earlier run had been cut short (marked as interrupted in the history)');
-  const url = await webAppUrl();
+  url = await webAppUrl();
   const auth = await useEncryptedAuthState(key);
   const logger = createLogger();
 
@@ -95,6 +96,16 @@ try {
   entry.end = new Date().toISOString();
   await record();
   if (release) await release();
+}
+
+// Dead man's switch (apps-script/Heartbeat.gs): Google e-mails the owner after days without a
+// completed run. "ok" means the run went to the end; a few failed photos are reported, not alarmed.
+if (url && !opts['dry-run']) {
+  await callWebApp(url, 'reportRun', {
+    ok: !entry.error,
+    ...entry.counts,
+    error: entry.error,
+  }, { timeoutMs: 30_000 }).catch((err) => log(`Could not report the run to Google: ${err.message}`));
 }
 
 if (opts.scheduled) await notify(formatEntry(entry));

@@ -8,7 +8,8 @@
  *   - setPhotos_()          several setPhoto_ in one request
  *   - removeScriptPhotos()  rollback, run by hand from the editor
  *
- * The web app entry point (doPost, request signature check) is in WebApp.gs.
+ * The web app entry point (doPost, request signature check) is in WebApp.gs,
+ * the dead man's switch (reportRun_, daily checkHeartbeat) in Heartbeat.gs.
  */
 
 const MARKER_KEY = 'wa-contact-photo';
@@ -40,6 +41,8 @@ function handle_(action, params) {
       return { url: setPhoto_(params.resourceName, params.jpegBase64, params.waPhotoId, params.sourceNumber) };
     case 'setPhotos':
       return { results: setPhotos_(params.items) };
+    case 'reportRun':
+      return reportRun_(params); // Heartbeat.gs
     default:
       throw new Error('Unknown action: ' + action);
   }
