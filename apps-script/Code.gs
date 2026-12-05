@@ -7,6 +7,8 @@
  *   - setPhoto_()           sets a WhatsApp photo and writes the clientData marker (journaled)
  *   - recoverPendingPhotos_() finishes photo writes cut short (journal in script properties)
  *   - setPhotos_()          several setPhoto_ in one request
+ *   - removePhotos_()       removes script photos that cover a Google profile photo
+ *                           (REPLACE_GOOGLE_PROFILE_PHOTOS=false)
  *   - removeScriptPhotos()  rollback, run by hand from the editor
  *
  * The web app entry point (doPost, request signature check) is in WebApp.gs,
@@ -21,6 +23,9 @@ const PERSON_FIELDS = 'phoneNumbers,photos,clientData';
 // Country code for numbers saved without one (0X…): script property DEFAULT_COUNTRY_CODE (digits, e.g. 44),
 // France when unset. Numbers Google already gives in international form are not affected.
 const FALLBACK_COUNTRY_CODE = '33';
+// Rule 4: a Google profile photo (the person's own Google account photo) counts as "no photo" and is
+// covered by the WhatsApp photo. Script property REPLACE_GOOGLE_PROFILE_PHOTOS=false keeps it instead:
+// no script photo over a profile photo, and those already set are removed (the state follows the setting).
 const RESOURCE_NAME_RE = /^people\/c\d+$/;
 const E164_RE = /^\+[1-9]\d{7,14}$/;
 const WA_PHOTO_ID_RE = /^[\w.-]{1,64}$/;
@@ -44,13 +49,16 @@ function handle_(action, params) {
       return { pong: true, time: new Date().toISOString() };
     case 'list':
       recoverPendingPhotos_();
-      return { contacts: listContacts_() };
+      return { contacts: listContacts_(), settings: { replaceProfilePhotos: replaceProfilePhotos_() } };
     case 'setPhoto':
       recoverPendingPhotos_();
       return { url: setPhoto_(params.resourceName, params.jpegBase64, params.waPhotoId, params.sourceNumber) };
     case 'setPhotos':
       recoverPendingPhotos_();
       return { results: setPhotos_(params.items) };
+    case 'removePhotos':
+      recoverPendingPhotos_();
+      return { results: removePhotos_(params.items) };
     case 'reportRun':
       return reportRun_(params); // Heartbeat.gs
     default:
@@ -64,13 +72,16 @@ function handle_(action, params) {
  * photo.state: 'none'   no assigned photo (only the generated initial or the Google profile photo)
  *              'mine'   photo assigned by me
  *              'script' photo set by this script
+ * photo.profile: true when the person also has a Google profile photo (rule 4).
  */
 function listContacts_() {
   const out = [];
   forEachConnection_(function (person) {
     const numbers = phoneNumbers_(person);
     if (numbers.length === 0) return;
-    out.push({ resourceName: person.resourceName, numbers: numbers, photo: photoStatus_(person) });
+    const photo = photoStatus_(person);
+    if (profilePhoto_(person)) photo.profile = true;
+    out.push({ resourceName: person.resourceName, numbers: numbers, photo: photo });
   });
   return out;
 }
@@ -82,8 +93,12 @@ function listContacts_() {
 function setPhoto_(resourceName, jpegBase64, waPhotoId, sourceNumber) {
   validateSetPhotoParams_(resourceName, jpegBase64, waPhotoId, sourceNumber);
 
-  if (photoStatus_(getPerson_(resourceName)).state === 'mine') {
+  const current = getPerson_(resourceName);
+  if (photoStatus_(current).state === 'mine') {
     throw new Error('Photo assigned by me, not touching it: ' + resourceName);
+  }
+  if (!replaceProfilePhotos_() && profilePhoto_(current)) {
+    throw new Error('Google profile photo kept (REPLACE_GOOGLE_PROFILE_PHOTOS=false): ' + resourceName);
   }
 
   // Noted before the first write: if the execution stops between the photo and the marker (time limit
@@ -132,6 +147,35 @@ function setPhotos_(items) {
     } catch (err) {
       console.error('setPhoto failed for %s: %s', p.resourceName, errorMessage_(err));
       return { resourceName: p.resourceName, ok: false, error: errorMessage_(err) };
+    }
+  });
+}
+
+/**
+ * REPLACE_GOOGLE_PROFILE_PHOTOS=false: removes the script photos that cover a Google profile photo.
+ * Checked again on the current contact: only a photo set by the script (marker and same URL), and only while
+ * the profile photo is still there (the person may have removed it). The marker is cleared, as in the rollback.
+ * One result per contact: { resourceName, ok, error? }.
+ */
+function removePhotos_(items) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_BATCH_ITEMS) {
+    throw new Error('items must be an array of 1 to ' + MAX_BATCH_ITEMS + ' contacts');
+  }
+  return items.map(function (resourceName) {
+    try {
+      if (!RESOURCE_NAME_RE.test(String(resourceName))) throw new Error('Invalid resourceName');
+      if (replaceProfilePhotos_()) throw new Error('REPLACE_GOOGLE_PROFILE_PHOTOS is not false');
+      let person = getPerson_(resourceName);
+      if (photoStatus_(person).state !== 'script') throw new Error('Not a photo set by the script');
+      if (!profilePhoto_(person)) throw new Error('No Google profile photo any more: WhatsApp photo kept');
+      person = withRetry_(function () {
+        return People.People.deleteContactPhoto(resourceName, { personFields: PERSON_FIELDS });
+      }).person;
+      writeMarker_(person, null);
+      return { resourceName: resourceName, ok: true };
+    } catch (err) {
+      console.error('removePhoto failed for %s: %s', resourceName, errorMessage_(err));
+      return { resourceName: resourceName, ok: false, error: errorMessage_(err) };
     }
   });
 }
@@ -276,6 +320,22 @@ function photoStatus_(person) {
     return { state: 'script', waPhotoId: marker.w, sourceNumber: marker.n };
   }
   return { state: 'mine' };
+}
+
+/** The person's own Google profile photo (source PROFILE, not the generated initial), or null. */
+function profilePhoto_(person) {
+  return (person.photos || []).find(function (p) {
+    return !p.default && p.metadata && p.metadata.source && p.metadata.source.type === 'PROFILE';
+  }) || null;
+}
+
+let replaceProfilePhotos_cache_ = null; // read once per execution
+function replaceProfilePhotos_() {
+  if (replaceProfilePhotos_cache_ === null) {
+    const v = PropertiesService.getScriptProperties().getProperty('REPLACE_GOOGLE_PROFILE_PHOTOS');
+    replaceProfilePhotos_cache_ = String(v || '').trim().toLowerCase() !== 'false';
+  }
+  return replaceProfilePhotos_cache_;
 }
 
 /** Compares two Google photo URLs, ignoring the size suffix (=s100, =s1600…). */

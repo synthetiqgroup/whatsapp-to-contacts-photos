@@ -64,6 +64,7 @@ then **Save script properties**. No redeploy needed after a change.
 |---|---|---|
 | `SIGNING_PUBLIC_KEY` | yes | The line printed on the phone by `termux/setup.sh` or `npm run public-key`, copied whole, braces and quotes included: `{"x":"<64 hex characters>","y":"<64 hex characters>"}`. Not a secret. Replace it if the phone's `wcp-sign` key is recreated. |
 | `DEFAULT_COUNTRY_CODE` | if not in France | Country calling code, digits only (`44`, `1`, `49`…), used for numbers saved without one (`07…`). Default `33` (France). Numbers saved as `+…` are not affected. |
+| `REPLACE_GOOGLE_PROFILE_PHOTOS` | no | `true` (default): the WhatsApp photo replaces the photo a person put on their own Google account. `false`: that Google photo is kept, and WhatsApp photos already set over it are removed at the next run. Details: DESIGN, rule 4. |
 | `HEARTBEAT_MAX_AGE_DAYS` | no | Days without a successful run before the alert e-mail. Leave it unset: the delay then follows the phone's interval (2 intervals + 1 day, 7 days with 3 days). |
 
 The project's time zone (`timeZone` in `appsscript.json`, `Europe/Paris`) sets the hour of the daily check

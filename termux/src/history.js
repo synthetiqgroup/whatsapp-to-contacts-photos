@@ -60,7 +60,7 @@ export function formatEntry(e) {
   const c = e.counts || {};
   const what = e.mode === 'dry-run'
     ? `simulation: ${c.planned ?? 0} to write`
-    : `${c.set ?? 0} set, ${c.updated ?? 0} updated, ${c.failed ?? 0} failed` +
+    : `${c.set ?? 0} set, ${c.updated ?? 0} updated, ${c.removed ? `${c.removed} removed, ` : ''}${c.failed ?? 0} failed` +
       (c.skippedByLimit ? `, ${c.skippedByLimit} left (limit)` : '');
   return `${when} ${e.trigger} ${e.ok ? 'OK' : 'ERROR'} (${secs} s) ${what}` +
     (e.error ? ` — ${e.error}` : '') + (e.warning ? ` — WARNING: ${e.warning}` : '');

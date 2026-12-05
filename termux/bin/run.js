@@ -61,7 +61,7 @@ try {
   const logger = createLogger();
 
   const result = await runSync({
-    listContacts: async () => (await callWebApp(url, 'list')).contacts,
+    listContacts: () => callWebApp(url, 'list'), // { contacts, settings }
     openWhatsApp: async () => {
       const sock = await connect(auth, logger);
       return {
@@ -73,6 +73,7 @@ try {
     download: (photoUrl) => downloadPhoto(photoUrl),
     // Up to 5 photos × 3 People API writes, with Apps Script's retries: allow more than one call's timeout.
     setPhotos: async (items) => (await callWebApp(url, 'setPhotos', { items }, { timeoutMs: 5.5 * 60_000 })).results,
+    removePhotos: async (items) => (await callWebApp(url, 'removePhotos', { items }, { timeoutMs: 5.5 * 60_000 })).results,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     log,
   }, { dryRun: opts['dry-run'], limit });

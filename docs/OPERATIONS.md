@@ -54,6 +54,7 @@ in the background later (Wi-Fi, charging); it depends on the maker. Not a bug, a
 Check, in this order:
 
 - The contact has a photo you set yourself (state `mine`): never touched, by design.
+- `REPLACE_GOOGLE_PROFILE_PHOTOS` is `false` and the person has a photo on their Google account: that one is kept.
 - The photo is hidden from you in WhatsApp (privacy setting "My contacts" without you, or "Nobody").
 - The number saved in Google Contacts is not the one of the WhatsApp account. Typical case: a renumbered country,
   where the account kept the former number. If a rule exists for the country (docs/LEGACY_NUMBERS.md), the run

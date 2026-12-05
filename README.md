@@ -7,6 +7,7 @@ assigned them a photo yourself. Runs on your own Android phone (Termux) and your
 (Apps Script), with no third-party service and no server: nothing leaves your phone and your account.
 
 - Never touches a photo you set yourself; a photo it set can be removed in one go (rollback).
+- Replaces the photo a person put on their own Google account, unless you set `REPLACE_GOOGLE_PROFILE_PHOTOS` to `false`.
 - Runs on its own at the interval you choose (every 3 days by default), survives reboots; e-mails you if runs stop.
 - Requests to your Google account are signed by a key that never leaves the phone's hardware keystore;
   the WhatsApp session is encrypted with a key from the same keystore.

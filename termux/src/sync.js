@@ -24,30 +24,50 @@ export function decide(photoState, chosen) {
 }
 
 /**
- * @param deps.listContacts   () => [{ resourceName, numbers, photo: { state, waPhotoId?, sourceNumber? } }]
+ * Rule 4 when REPLACE_GOOGLE_PROFILE_PHOTOS=false: a contact with a Google profile photo keeps it.
+ * 'remove' (a script photo covers it), 'profile' (nothing to do), or null (rule 4 does not decide).
+ */
+export function decideProfile(photoState, settings) {
+  if (settings?.replaceProfilePhotos !== false || !photoState.profile || photoState.state === 'mine') return null;
+  return photoState.state === 'script' ? 'remove' : 'profile';
+}
+
+/**
+ * @param deps.listContacts   () => { contacts: [{ resourceName, numbers, photo: { state, profile?, waPhotoId?,
+ *                            sourceNumber? } }], settings: { replaceProfilePhotos } } (or the contacts array alone)
  * @param deps.openWhatsApp   () => { lookup(numbers) => Map(number → jid), fetchPhoto(jid) => { url, id } | null, close() }
  * @param deps.download       (url) => Buffer
  * @param deps.setPhotos      ([{ resourceName, jpegBase64, waPhotoId, sourceNumber }]) => [{ ok, error? }] (same order)
+ * @param deps.removePhotos   ([resourceName]) => [{ ok, error? }] (same order)
  * @param deps.sleep          (ms) => Promise
  * @param deps.log            (line) => void   (never given phone numbers)
  * @param options.dryRun      decide everything, write nothing
- * @param options.limit       at most this many photo writes (set + update)
+ * @param options.limit       at most this many photo writes (set + update + remove)
  */
 export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
-  const { listContacts, openWhatsApp, download, setPhotos, sleep, log } = deps;
+  const { listContacts, openWhatsApp, download, setPhotos, removePhotos, sleep, log } = deps;
   const counts = {
-    contacts: 0, mine: 0, noPhoto: 0, kept: 0, unchanged: 0,
-    set: 0, updated: 0, failed: 0, skippedByLimit: 0, waRequests: 0, viaFormerNumber: 0,
+    contacts: 0, mine: 0, noPhoto: 0, kept: 0, unchanged: 0, profileKept: 0,
+    set: 0, updated: 0, removed: 0, failed: 0, skippedByLimit: 0, waRequests: 0, viaFormerNumber: 0,
   };
 
-  const contacts = await listContacts();
+  const listed = await listContacts();
+  const contacts = Array.isArray(listed) ? listed : listed.contacts;
+  const settings = (!Array.isArray(listed) && listed.settings) || {};
   counts.contacts = contacts.length;
-  const candidates = contacts.filter((c) => c.photo.state !== 'mine');
-  counts.mine = contacts.length - candidates.length;
-  log(`Google: ${contacts.length} contacts, ${candidates.length} without a photo of mine`);
+  const actions = [];
+  const candidates = [];
+  for (const contact of contacts) {
+    if (contact.photo.state === 'mine') { counts.mine++; continue; }
+    const profileAction = decideProfile(contact.photo, settings); // no WhatsApp lookup needed for these
+    if (profileAction === 'remove') actions.push({ action: 'remove', contact });
+    else if (profileAction === 'profile') counts.profileKept++;
+    else candidates.push(contact);
+  }
+  log(`Google: ${contacts.length} contacts, ${contacts.length - counts.mine} without a photo of mine` +
+    (settings.replaceProfilePhotos === false ? ' (Google profile photos kept)' : ''));
 
   // WhatsApp part: only what is needed, then the session is closed before any Google write.
-  const actions = [];
   const wa = await openWhatsApp();
   try {
     // Former numbers of renumbered countries (src/legacy-numbers.js) are checked in the same lookups.
@@ -98,9 +118,11 @@ export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
     await wa.close();
   }
 
-  const writes = actions.filter((a) => a.action === 'set').length;
-  log(`Plan: ${writes} to set, ${actions.length - writes} to update, ${counts.unchanged} unchanged, ` +
-    `${counts.kept} kept (no WhatsApp photo any more), ${counts.noPhoto} without a WhatsApp photo`);
+  const by = (name) => actions.filter((a) => a.action === name).length;
+  log(`Plan: ${by('set')} to set, ${by('update')} to update, ${counts.unchanged} unchanged, ` +
+    `${counts.kept} kept (no WhatsApp photo any more), ${counts.noPhoto} without a WhatsApp photo` +
+    (settings.replaceProfilePhotos === false
+      ? `, ${by('remove')} to remove and ${counts.profileKept} left as is (Google profile photo kept)` : ''));
 
   if (dryRun) {
     return { counts, planned: actions.map((a) => ({ action: a.action, resourceName: a.contact.resourceName })) };
@@ -120,10 +142,29 @@ export async function runSync(deps, { dryRun = false, limit = Infinity } = {}) {
     }
   };
 
-  for (let i = 0; i < todo.length; i += BATCH_SIZE) {
+  // Removals first (rule 4, REPLACE_GOOGLE_PROFILE_PHOTOS=false): no download, one request per batch.
+  const removals = todo.filter((a) => a.action === 'remove');
+  const photoWrites = todo.filter((a) => a.action !== 'remove');
+  for (let i = 0; i < removals.length; i += BATCH_SIZE) {
+    if (i > 0) await sleep(GOOGLE_PAUSE_MS);
+    const group = removals.slice(i, i + BATCH_SIZE);
+    let results;
+    try {
+      results = await removePhotos(group.map((a) => a.contact.resourceName));
+    } catch (err) {
+      results = group.map(() => ({ ok: false, error: err.message }));
+    }
+    group.forEach((item, k) => {
+      handled++;
+      if (results?.[k]?.ok) { counts.removed++; consecutiveFailures = 0; } else fail(item.contact, results?.[k]?.error || 'no result');
+    });
+  }
+  if (removals.length && photoWrites.length) await sleep(GOOGLE_PAUSE_MS);
+
+  for (let i = 0; i < photoWrites.length; i += BATCH_SIZE) {
     if (i > 0) await sleep(GOOGLE_PAUSE_MS);
     const ready = [];
-    for (const item of todo.slice(i, i + BATCH_SIZE)) {
+    for (const item of photoWrites.slice(i, i + BATCH_SIZE)) {
       try {
         const jpeg = checkJpeg(await download(item.chosen.url));
         ready.push({

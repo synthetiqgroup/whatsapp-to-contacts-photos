@@ -58,7 +58,20 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
    a photo, the script switches.
 3. Contact with a photo **assigned by the owner** (state `mine`) (photo of source CONTACT not set by the script) → never touched.
 4. **Google profile photo** (source PROFILE, shown without being assigned to the contact) → counts as "no photo":
-   overwritten by the WhatsApp photo (more often up to date).
+   overwritten by the WhatsApp photo (more often up to date). The only configurable rule: the script property
+   `REPLACE_GOOGLE_PROFILE_PHOTOS` (default `true`). With `false`, the Google profile photo wins, and the rule is
+   decided from the current state at every run, so changing the setting either way takes effect at the next run:
+
+   | `false`, the contact has… | Action |
+   |---|---|
+   | A Google profile photo, no assigned photo | Nothing (the Google photo shows) |
+   | A Google profile photo under a script photo | Remove the script photo and its marker: the Google photo shows again |
+   | A script photo, no Google profile photo any more (the person deleted it) | Usual rules: the WhatsApp photo stays and is updated |
+   | No Google profile photo | Usual rules |
+
+   Apps Script checks again before each removal that the Google profile photo is still there, and `setPhoto`
+   refuses a contact with one while the setting is `false`, whatever the phone asks. Back to `true`: the
+   WhatsApp photos are set again at the next run.
    The distinction does not depend on the marker: People API gives the source of each photo
    (`photos[].metadata.source.type` = `CONTACT` or `PROFILE`, `default: true` for the generated initial).
    Only a `CONTACT` photo counts as a photo; the marker then tells "mine" from "the script's".
@@ -227,12 +240,14 @@ Out of scope: Termux:Widget, Tasker, Termux:GUI (not on F-Droid), Termux Vault.
   (Apps Script may retry for up to ~75 s on a quota error).
 - Minimal API:
   - `ping` → `{pong: true, time}` (check).
-  - `list` → `resourceName`, numbers (in the contact's order), photo state (none / Google profile / CONTACT + URL),
-    the script's `clientData` marker. No names or other fields.
+  - `list` → `resourceName`, numbers (in the contact's order), photo state (none / mine / script + marker), whether
+    a Google profile photo exists, and the `REPLACE_GOOGLE_PROFILE_PHOTOS` setting. No names or other fields.
   - `setPhoto(resourceName, jpegBase64, waPhotoId, sourceNumber)` → `updateContactPhoto`, then marker write
     (`updateContact`, `updatePersonFields=clientData`); returns the URL of the new photo.
   - `setPhotos(items)` → up to 10 `setPhoto` in one request; one result per contact (`ok`, `url` or `error`),
     one failing contact does not stop the others. This is what the run uses.
+  - `removePhotos(resourceNames)` → up to 10 removals of script photos covering a Google profile photo (rule 4,
+    only while `REPLACE_GOOGLE_PROFILE_PHOTOS=false`); one result per contact.
   - Rollback is **not** exposed (editor only).
 - Apps Script execution history = trace of the calls.
 - Backup of what needs one (web app URL, etc.) in a password manager.

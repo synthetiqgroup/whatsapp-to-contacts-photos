@@ -3,6 +3,15 @@
 Releases are `vX.Y.Z` tags; the phone runs the latest one (`sh termux/setup.sh update`).
 A release that changes `apps-script/` also needs `npm run deploy` (see docs/OPERATIONS.md, "Update").
 
+## v1.4.0 — 2026-12-05
+
+- New script property `REPLACE_GOOGLE_PROFILE_PHOTOS` (default `true`, unchanged behaviour). With `false`, a
+  contact who has a photo on their own Google account keeps it: no WhatsApp photo is set over it, and the ones
+  already set are removed at the next run (only if the Google photo is still there). New counters `removed` and
+  `profileKept`.
+- Needs `npm run deploy` (no new permission) and `sh termux/setup.sh update` on the phone. Update the phone
+  before setting `false`: an older phone would only get refused writes.
+
 ## v1.3.0 — 2026-12-05
 
 - Interval chosen by the user: `setup.sh` asks (Enter = 3 days), `npm run schedule -- <interval>` changes it,

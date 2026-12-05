@@ -17,14 +17,16 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 /** Fake People API, mimicking the behaviour observed on a real account (2026-12-04). */
 function fakePeople() {
   const bump = (rn) => { db[rn].etag = 'e' + (++n); };
+  // The contact's own photo changes; the person's Google profile photo (PROFILE) stays listed after it.
+  const profile = (rn) => (db[rn].photos || []).filter((p) => p.metadata?.source?.type === 'PROFILE');
   const people = {
     get: (rn) => clone(db[rn]),
     updateContactPhoto: (body, rn) => {
       bump(rn);
-      db[rn].photos = [{ url: `https://lh3.googleusercontent.com/contacts/P${n}=s100`, metadata: { source: { type: 'CONTACT' } } }];
+      db[rn].photos = [{ url: `https://lh3.googleusercontent.com/contacts/P${n}=s100`, metadata: { source: { type: 'CONTACT' } } }, ...profile(rn)];
       return { person: clone(db[rn]) };
     },
-    deleteContactPhoto: (rn) => { bump(rn); db[rn].photos = []; return { person: clone(db[rn]) }; },
+    deleteContactPhoto: (rn) => { bump(rn); db[rn].photos = profile(rn); return { person: clone(db[rn]) }; },
     updateContact: (body, rn, opts) => {
       assert.equal(opts.updatePersonFields, 'clientData');
       if (body.etag !== db[rn].etag) throw new Error('Request person.etag is different than the current person.etag');
@@ -77,6 +79,7 @@ const contact = (id, extra) => {
 const marked = (url, w = 'w', num = NUM) =>
   [{ key: 'wa-contact-photo', value: JSON.stringify({ u: url, w, n: num }) }];
 const assigned = (url) => [{ url, metadata: { source: { type: 'CONTACT' } } }];
+const googleProfile = (url = 'g') => ({ url, metadata: { source: { type: 'PROFILE' } } });
 
 test('phone number normalization', () => {
   const N = ctx.normalizeNumber_;
@@ -346,4 +349,58 @@ test('withRetry_: retries quota and server errors, gives up on others', () => {
   calls = 0;
   assert.throws(() => ctx.withRetry_(() => { calls++; throw new Error('HTTP 503'); }), /503/);
   assert.equal(calls, 5);
+});
+
+test('list: flags a Google profile photo and gives the REPLACE_GOOGLE_PROFILE_PHOTOS setting', () => {
+  contact(1, { phoneNumbers: [{ value: NUM }], photos: [googleProfile()] });
+  contact(2, { phoneNumbers: [{ value: NUM }], photos: [{ url: 'i', default: true, metadata: { source: { type: 'PROFILE' } } }] });
+  const out = clone(ctx.handle_('list', {}));
+  assert.deepEqual(out.settings, { replaceProfilePhotos: true });
+  assert.deepEqual(out.contacts.map((c) => c.photo), [{ state: 'none', profile: true }, { state: 'none' }]);
+});
+
+test('REPLACE_GOOGLE_PROFILE_PHOTOS: only "false" (any case, spaces) turns it off', () => {
+  for (const [value, expected] of [[undefined, true], ['true', true], ['no', true], [' False ', false], ['false', false]]) {
+    vm.runInContext('replaceProfilePhotos_cache_ = null', ctx);
+    if (value === undefined) delete props.REPLACE_GOOGLE_PROFILE_PHOTOS; else props.REPLACE_GOOGLE_PROFILE_PHOTOS = value;
+    assert.equal(ctx.replaceProfilePhotos_(), expected, String(value));
+  }
+});
+
+test('setPhoto with REPLACE_GOOGLE_PROFILE_PHOTOS=false: refuses a contact with a Google profile photo', () => {
+  props.REPLACE_GOOGLE_PROFILE_PHOTOS = 'false';
+  contact(1, { photos: [googleProfile()] });
+  contact(2, {});
+  assert.throws(() => ctx.setPhoto_('people/c1', JPEG, 'w1', NUM), /Google profile photo kept/);
+  assert.equal(n, 0);
+  ctx.setPhoto_('people/c2', JPEG, 'w2', NUM);
+  assert.equal(ctx.photoStatus_(db['people/c2']).state, 'script');
+});
+
+test('removePhotos: removes a script photo covering a Google profile photo, and only that', () => {
+  contact(1, { photos: [googleProfile()] }); // script photo over a profile photo
+  contact(2, {}); // script photo, no profile photo (deleted by the person in between)
+  contact(3, { photos: [...assigned('mine'), googleProfile()] }); // photo assigned by me
+  ctx.setPhoto_('people/c1', JPEG, 'w1', NUM);
+  ctx.setPhoto_('people/c2', JPEG, 'w2', NUM);
+  const before = n;
+  const refused = clone(ctx.handle_('removePhotos', { items: ['people/c1'] }).results);
+  assert.match(refused[0].error, /is not false/, 'refused while the setting is true');
+  assert.equal(n, before);
+
+  vm.runInContext('replaceProfilePhotos_cache_ = null', ctx);
+  props.REPLACE_GOOGLE_PROFILE_PHOTOS = 'false';
+  const { results } = ctx.handle_('removePhotos', { items: ['people/c1', 'people/c2', 'people/c3', 'people/c4', 'bad'] });
+  assert.deepEqual(clone(results).map((r) => [r.resourceName, r.ok]),
+    [['people/c1', true], ['people/c2', false], ['people/c3', false], ['people/c4', false], ['bad', false]]);
+  assert.match(results[1].error, /No Google profile photo any more/);
+  assert.match(results[2].error, /Not a photo set by the script/);
+  assert.match(results[4].error, /Invalid resourceName/);
+  assert.deepEqual(clone(db['people/c1'].photos), [googleProfile()], 'the Google profile photo shows again');
+  assert.equal(ctx.readMarker_(db['people/c1']), null);
+  assert.equal(ctx.photoStatus_(db['people/c2']).state, 'script', 'WhatsApp photo kept');
+  assert.equal(db['people/c3'].photos[0].url, 'mine');
+  for (const items of [undefined, [], Array(11).fill('people/c1')]) {
+    assert.throws(() => ctx.handle_('removePhotos', { items }), /1 to 10 contacts/);
+  }
 });

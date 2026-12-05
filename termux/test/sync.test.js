@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BATCH_SIZE, checkJpeg, decide, downloadPhoto, MAX_CONSECUTIVE_FAILURES, runSync } from '../src/sync.js';
+import { BATCH_SIZE, checkJpeg, decide, decideProfile, downloadPhoto, MAX_CONSECUTIVE_FAILURES, runSync } from '../src/sync.js';
 import { appendHistory, formatEntry, markInterrupted, readHistory, saveEntry } from '../src/history.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -296,4 +296,64 @@ test('former number: a number without a rule changes nothing (no extra lookup)',
   assert.equal(counts.set, 1);
   assert.equal(counts.viaFormerNumber, 0);
   assert.ok(!d.lines.some((l) => l.includes('former numbers')));
+});
+
+// Rule 4, REPLACE_GOOGLE_PROFILE_PHOTOS: the web app sends the setting with the contact list.
+const profiled = (photo) => ({ ...photo, profile: true });
+const keepProfile = { replaceProfilePhotos: false };
+
+test('decideProfile: only decides when the setting is false and the person has a Google profile photo', () => {
+  assert.equal(decideProfile(profiled(none), { replaceProfilePhotos: true }), null);
+  assert.equal(decideProfile(profiled(none), {}), null, 'default: WhatsApp photo over the Google one');
+  assert.equal(decideProfile(none, keepProfile), null);
+  assert.equal(decideProfile(script('7', A), keepProfile), null, 'no profile photo any more: WhatsApp photo kept');
+  assert.equal(decideProfile(profiled(none), keepProfile), 'profile');
+  assert.equal(decideProfile(profiled(script('7', A)), keepProfile), 'remove');
+  assert.equal(decideProfile(profiled(mine), keepProfile), null);
+});
+
+test('profile photos replaced (default): a Google profile photo changes nothing', async () => {
+  const wa = fakeWhatsApp({ [A]: 'a1' });
+  const d = deps({ contacts: [{ resourceName: 'people/c1', numbers: [A], photo: profiled(none) }],
+    settings: { replaceProfilePhotos: true } }, wa);
+  const { counts } = await runSync(d);
+  assert.equal(counts.set, 1);
+  assert.equal(counts.profileKept, 0);
+});
+
+test('profile photos kept: script photos over them are removed, the others are left, no WhatsApp request', async () => {
+  const wa = fakeWhatsApp({ [A]: 'a1', [B]: 'b1', [C]: 'c1' });
+  const removed = [];
+  const contacts = [
+    { resourceName: 'people/c1', numbers: [A], photo: profiled(script('a1', A)) }, // remove
+    { resourceName: 'people/c2', numbers: [B], photo: profiled(none) }, // Google photo left as is
+    { resourceName: 'people/c3', numbers: [C], photo: script('c0', C) }, // no Google photo: updated as usual
+    { resourceName: 'people/c4', numbers: [A], photo: profiled(mine) }, // never touched
+  ];
+  const d = deps({ contacts, settings: keepProfile }, wa, {
+    removePhotos: async (items) => { removed.push(...items); return items.map(() => ({ ok: true })); },
+  });
+  const { counts } = await runSync(d);
+  assert.deepEqual(removed, ['people/c1']);
+  assert.deepEqual(d.writes.map((w) => w.resourceName), ['people/c3']);
+  assert.deepEqual(wa.requests, [C], 'only the contact without a Google profile photo is looked up');
+  assert.equal(counts.removed, 1);
+  assert.equal(counts.profileKept, 1);
+  assert.equal(counts.updated, 1);
+  assert.equal(counts.mine, 1);
+  assert.ok(d.lines.some((l) => l.includes('1 to remove and 1 left as is')));
+
+  const dry = await runSync(deps({ contacts, settings: keepProfile }, fakeWhatsApp({ [C]: 'c1' })), { dryRun: true });
+  assert.deepEqual(dry.planned, [{ action: 'remove', resourceName: 'people/c1' }, { action: 'update', resourceName: 'people/c3' }]);
+});
+
+test('profile photos kept: a failed removal is counted, several in a row stop the run', async () => {
+  const contacts = Array.from({ length: MAX_CONSECUTIVE_FAILURES + 2 }, (_, i) =>
+    ({ resourceName: `people/c${i}`, numbers: [A], photo: profiled(script('a1', A)) }));
+  const refuse = { removePhotos: async (items) => items.map(() => ({ ok: false, error: 'No Google profile photo any more' })) };
+  const one = await runSync(deps({ contacts: contacts.slice(0, 1), settings: keepProfile }, fakeWhatsApp({}), refuse));
+  assert.equal(one.counts.failed, 1);
+  assert.equal(one.counts.removed, 0);
+  const offline = { removePhotos: async () => { throw new Error('network down'); } };
+  await assert.rejects(runSync(deps({ contacts, settings: keepProfile }, fakeWhatsApp({}), offline)), /failures in a row/);
 });
